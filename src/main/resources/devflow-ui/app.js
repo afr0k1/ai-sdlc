@@ -15,6 +15,13 @@
     WAITING_REVIEW: ["Ждёт ревью", "amber"],
     SIMULATION_COMPLETE: ["Симуляция завершена", "green"],
   };
+  function runStatus(run) {
+    if (run.status === "SIMULATION_COMPLETE" && run.evidenceRequired === true
+        && run.reviewApprovedRevision === run.revision) {
+      return ["Ревью подтверждено", "green"];
+    }
+    return label(statuses, run.status, ["Неизвестный статус", ""]);
+  }
   const jobs = {
     PENDING: ["Проверки в очереди", "amber"],
     RUNNING: ["Проверки выполняются", "amber"],
@@ -106,6 +113,7 @@
     el("decisions").replaceChildren();
     clearRequirements();
     clearRepair();
+    clearComparison();
   }
 
   async function api(path, signal, data) {
@@ -324,6 +332,7 @@
   async function loadRun(id, signal) {
     state.stale = true;
     clearRepair();
+    clearComparison();
     const [run, job, evidence, decisions] = await Promise.all([
       api(endpoints(id), signal),
       api(endpoints(id, "/jobs"), signal),
@@ -356,8 +365,15 @@
       announce("Во время загрузки изменилась ревизия. Нажмите «Обновить».", "error");
       return;
     }
-    const candidate = repairCandidate(run, evidence);
-    if (candidate) {
+    const candidate = repairCandidate(run, evidence, false);
+    const comparisonCandidate = run.revision > 1 && repairCandidate(run, evidence, true);
+    if (comparisonCandidate) {
+      const current = state.detail;
+      render();
+      const comparison = await loadComparison(run, evidence.report, comparisonCandidate, signal);
+      signal.throwIfAborted();
+      if (state.detail === current) current.comparison = comparison;
+    } else if (candidate) {
       const current = state.detail;
       current.repair = { message: "Проверяем, есть ли предложение для этого отчёта." };
       render();
@@ -396,7 +412,7 @@
           if (run.id === selected) button.setAttribute("aria-current", "true");
           button.append(node("strong", "", run.request),
               node("span", "muted small", processLabel(run.process) + " · v" + run.version + " · r" + run.revision),
-              badge(node("span", "badge"), label(statuses, run.status, ["Неизвестный статус", ""])));
+              badge(node("span", "badge"), runStatus(run)));
           item.append(button);
           return item;
         }));
@@ -452,13 +468,13 @@
     "EVIDENCE_INCOMPLETE_OR_INCONSISTENT", "NO_FAILED_CRITERIA", "UNSUPPORTED_FAILURE_PATTERN",
   ]);
 
-  function repairCandidate(run, evidence) {
+  function repairCandidate(run, evidence, passed) {
     const scope = pilotScope(run.process)?.[0];
     const contract = evidence?.contract;
     const candidate = contract?.pilotCandidate;
     const report = evidence?.report;
     if (!scope || !candidate || (candidate.scope ?? "BACKEND") !== scope || report?.origin !== "CI_TOKEN"
-        || report.passed !== false || typeof contract.commit !== "string" || !sha.test(contract.commit)
+        || report.passed !== passed || typeof contract.commit !== "string" || !sha.test(contract.commit)
         || report.commit !== contract.commit
         || ![contract, report].every((item) => item.runId === run.id && item.revision === run.revision)) return null;
 
@@ -551,6 +567,76 @@
       link.href = "#evidence-criterion-" + id;
       return link;
     }));
+  }
+
+  async function loadComparison(run, report, candidate, signal) {
+    const beforeRevision = run.revision - 1;
+    let result;
+    try {
+      result = await api(endpoints(run.id, "/repair-comparison") + "?fromRevision=" + beforeRevision, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      return { message: "Не удалось загрузить сравнение. Результаты CI доступны выше." };
+    }
+    if (result === null) return null;
+    const total = { BACKEND: 3, FRONTEND: 6, FULLSTACK: 9 }[candidate.scope];
+    const { beforeCommit, beforePassedCount, afterPassedCount, fixedCriterionIds } = result;
+    if (result.runId !== run.id || result.beforeRevision !== beforeRevision
+        || result.afterRevision !== run.revision || result.afterCommit !== candidate.commit
+        || result.scope !== candidate.scope || typeof beforeCommit !== "string" || !sha.test(beforeCommit)
+        || beforeCommit.length !== candidate.commit.length || beforeCommit === candidate.commit
+        || !Number.isInteger(beforePassedCount) || beforePassedCount < 0 || beforePassedCount >= total
+        || afterPassedCount !== total || !Array.isArray(fixedCriterionIds)
+        || fixedCriterionIds.length !== afterPassedCount - beforePassedCount
+        || new Set(fixedCriterionIds).size !== fixedCriterionIds.length) return null;
+
+    const firstCriterion = candidate.scope === "FRONTEND" ? 4 : 1;
+    const expectedCriteria = new Set(Array.from({ length: total }, (_, offset) => "AC-" + (firstCriterion + offset)));
+    const currentCriteria = array(report.criteria);
+    if (currentCriteria.length !== total || !currentCriteria.every((criterion) =>
+      expectedCriteria.delete(criterion?.id) && criterion.passed === true)) return null;
+
+    const sortFixed = fixedCriterionIds.includes("AC-3");
+    const roleFixed = fixedCriterionIds.includes("AC-7") && fixedCriterionIds.includes("AC-8");
+    if (fixedCriterionIds.length !== (sortFixed ? 1 : 0) + (roleFixed ? 2 : 0)
+        || (sortFixed && candidate.direction !== "ASC") || (roleFixed && candidate.frontendRole !== "STATUS")) return null;
+
+    return { beforeRevision, beforeCommit, beforePassedCount, afterRevision: run.revision,
+      afterCommit: candidate.commit, afterPassedCount, fixedCriterionIds };
+  }
+
+  function clearComparison() {
+    el("comparison-panel").hidden = true;
+    el("comparison-status").hidden = true;
+    for (const id of ["comparison-status", "comparison-summary", "comparison-commits", "comparison-criteria"]) {
+      el(id).replaceChildren();
+    }
+  }
+
+  function renderComparison(comparison) {
+    clearComparison();
+    if (!comparison || state.stale) return;
+    if (comparison.message) {
+      el("comparison-status").textContent = comparison.message;
+      el("comparison-status").hidden = false;
+      return;
+    }
+    const { beforeRevision, beforeCommit, beforePassedCount, afterRevision, afterCommit,
+      afterPassedCount, fixedCriterionIds } = comparison;
+    el("comparison-summary").textContent = "До: " + beforePassedCount + " из " + afterPassedCount
+      + " · После: " + afterPassedCount + " из " + afterPassedCount;
+    el("comparison-commits").replaceChildren(...[[beforeRevision, beforeCommit], [afterRevision, afterCommit]]
+      .map(([revision, commit]) => {
+        const item = node("li", "break");
+        item.append(node("strong", "small", "Ревизия " + revision), node("code", "mono small", commit));
+        return item;
+      }));
+    el("comparison-criteria").replaceChildren(...fixedCriterionIds.map((id) => {
+      const link = node("a", "mono", id);
+      link.href = "#evidence-criterion-" + id;
+      return link;
+    }));
+    el("comparison-panel").hidden = false;
   }
 
   const formatter = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
@@ -690,7 +776,7 @@
     el("run-uuid").textContent = run.id;
     el("run-request").textContent = run.request;
     el("run-status").dataset.status = run.status;
-    badge(el("run-status"), label(statuses, run.status, ["Неизвестный статус", ""]));
+    badge(el("run-status"), runStatus(run));
     badge(el("job-status"), label(jobs, job?.status, ["Нет задания", ""]));
 
     const waitingRequirements = run.status === "WAITING_REQUIREMENTS";
@@ -717,11 +803,14 @@
     else if (waitingReview && job?.status !== "SUCCEEDED") hint = "Дождитесь подготовки проверок и обновите карточку.";
     else if (waitingReview && !ready) hint = "Для подтверждения нужен успешный отчёт CI для привязанного коммита.";
     else if (waitingReview) hint = "Подтвердите ревью вручную после проверки показанных данных.";
-    else if (run.status === "SIMULATION_COMPLETE") hint = "Решения зарегистрированы. Эта панель не публикует код.";
+    else if (run.status === "SIMULATION_COMPLETE" && run.evidenceRequired === true) {
+      hint = "Ревью зарегистрировано на проверенном SHA. Публикация черновика остаётся отдельным действием.";
+    } else if (run.status === "SIMULATION_COMPLETE") hint = "Симуляция завершена. Код не публиковался.";
     el("action-hint").textContent = hint;
     renderRequirements(detail, busy);
     renderEvidence(evidence);
     renderRepair(busy && detail.repair?.changes ? null : detail.repair);
+    renderComparison(busy ? null : detail.comparison);
     renderDecisions(decisions);
   }
 
