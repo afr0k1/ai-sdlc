@@ -30,10 +30,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         query = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        messages = " ".join(entry.get("content", "") for entry in query.get("messages", []))
-        if "Ascending order ID" not in messages or "OrderFilter" not in messages or query.get("tools"):
-            self.send_error(400)
-            return
+        pathlib.Path(sys.argv[2]).write_text(json.dumps(query, ensure_ascii=False), encoding="utf-8")
         response = json.dumps({
             "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
             "message": {"role": "assistant", "content": json.dumps({"direction": "ASC"})},
@@ -48,7 +45,7 @@ server = HTTPServer(("127.0.0.1", 0), Handler)
 pathlib.Path(sys.argv[1]).write_text(str(server.server_port), encoding="utf-8")
 server.serve_forever()
 PY
-python3 "$tmp/model.py" "$tmp/port" >"$tmp/model.log" 2>&1 &
+python3 "$tmp/model.py" "$tmp/port" "$tmp/model-request.json" >"$tmp/model.log" 2>&1 &
 pid=$!
 for ((i=0;i<50;i++)); do
     if [[ -s $tmp/port ]]; then break; fi
@@ -56,9 +53,16 @@ for ((i=0;i<50;i++)); do
     sleep 0.1
 done
 [[ -s $tmp/port ]]
-java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
+if ! SPRING_AI_RETRY_MAX_ATTEMPTS=1 timeout --kill-after=5s 45s java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
     "--task=Ascending order ID; preserve ownership and status filtering" \
-    "--out=$tmp/proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"
+    "--out=$tmp/proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"; then
+    cat "$tmp/model.log" >&2
+    exit 1
+fi
+jq -e '
+    ((.tools // []) | length == 0) and
+    ([.messages[].content] | tostring | contains("Ascending order ID") and contains("OrderFilter"))
+' "$tmp/model-request.json" >/dev/null
 jq -e --arg sha "$base" '.baseCommit == $sha and .direction == "ASC"' "$tmp/proposal.json" >/dev/null
 
 bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
