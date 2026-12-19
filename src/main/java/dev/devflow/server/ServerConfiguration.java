@@ -14,18 +14,21 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.json.JsonMapper;
 
 import dev.devflow.process.PostgresWorkflowStore;
+import dev.devflow.process.PostgresJobQueue;
 
 @Configuration(proxyBeanMethods = false)
 @Profile("server")
+@EnableScheduling
 class ServerConfiguration {
     @Bean
-    PostgresWorkflowStore workflowStore(@Value("${devflow.db.url}") String url,
-                                        @Value("${devflow.db.user}") String user,
-                                        @Value("${devflow.db.password}") String password) {
+    PGSimpleDataSource workflowDataSource(@Value("${devflow.db.url}") String url,
+                                          @Value("${devflow.db.user}") String user,
+                                          @Value("${devflow.db.password}") String password) {
         if (!url.startsWith("jdbc:postgresql://") || user.isBlank() || password.isBlank()) {
             throw new IllegalArgumentException("PostgreSQL URL, username and password are required");
         }
@@ -35,9 +38,28 @@ class ServerConfiguration {
         database.setPassword(password);
         database.setConnectTimeout(5);
         database.setSocketTimeout(15);
+        return database;
+    }
+
+    @Bean
+    PostgresWorkflowStore workflowStore(PGSimpleDataSource database) {
         var store = new PostgresWorkflowStore(database, JsonMapper.builder().build());
         store.initialize();
         return store;
+    }
+
+    @Bean
+    PostgresJobQueue jobQueue(PGSimpleDataSource database, PostgresWorkflowStore store) {
+        var queue = new PostgresJobQueue(database);
+        queue.initialize();
+        // Existing runs from the pre-queue pilot retain their pending review workflow.
+        store.withWorkflow(true, (workflow, connection) -> {
+            for (var run : workflow.waitingReviews()) {
+                queue.enqueue(connection, run);
+            }
+            return null;
+        });
+        return queue;
     }
 
     @Bean

@@ -156,6 +156,10 @@ public final class VersionedWorkflow {
         return run;
     }
 
+    public List<Run> waitingReviews() {
+        return state.runs().values().stream().filter(run -> run.status() == Status.WAITING_REVIEW).toList();
+    }
+
     public List<Decision> decisions(UUID id) {
         show(id);
         return state.decisions().stream().filter(entry -> entry.runId().equals(id)).toList();

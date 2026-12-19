@@ -56,9 +56,15 @@ public final class PostgresWorkflowStore {
     /** The callback must not perform external I/O; it runs while the write lock is held. */
     public <T> T apply(boolean write, Function<VersionedWorkflow, T> command) {
         Objects.requireNonNull(command);
+        return withWorkflow(write, (workflow, connection) -> command.apply(workflow));
+    }
+
+    /** Allows the server to update tightly coupled DB state in the same transaction. */
+    public <T> T withWorkflow(boolean write, WorkflowCommand<T> command) {
+        Objects.requireNonNull(command);
         return transaction(!write, write ? "write" : "read", connection -> {
             Snapshot snapshot = read(connection, write);
-            T result = command.apply(new VersionedWorkflow(snapshot));
+            T result = command.run(new VersionedWorkflow(snapshot), connection);
             if (write) {
                 try (var update = connection.prepareStatement(UPDATE)) {
                     update.setString(1, encode(snapshot));
@@ -123,6 +129,11 @@ public final class PostgresWorkflowStore {
         String code = failure.getSQLState();
         String detail = code != null && code.matches("[A-Z0-9]{5}") ? " (SQLSTATE " + code + ")" : "";
         return new IllegalStateException("Cannot " + operation + " DevFlow workflow store" + detail);
+    }
+
+    @FunctionalInterface
+    public interface WorkflowCommand<T> {
+        T run(VersionedWorkflow workflow, Connection connection) throws SQLException;
     }
 
     @FunctionalInterface
