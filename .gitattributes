@@ -2,5 +2,6 @@
 *.java text eol=lf
 *.md text eol=lf
 *.html text eol=lf
-mvnw text eol=lf
-mvnw.cmd text eol=crlf
+/gradlew text eol=lf
+/gradlew.bat text eol=crlf
+/gradle/wrapper/gradle-wrapper.jar binary

@@ -13,7 +13,8 @@ import static dev.devflow.DeliveryWorkflow.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DeliveryWorkflowTest {
-    private final Spec spec = new Spec("Заказы", List.of("Доступны только свои заказы"), List.of());
+    private final Spec spec = new Spec("Заказы",
+            List.of(new Criterion("AC-1", "Доступны только свои заказы", List.of("orders/access"))), List.of());
     private final Check ok = (s, p, patches) -> new Report(true, "ok");
     private final Developer unexpected = (s, p, previous, feedback) -> fail("Unexpected developer");
 
@@ -67,6 +68,13 @@ class DeliveryWorkflowTest {
                 (s, p, changes) -> new Report(false, "Ошибка"), (s, p, changes) -> fail());
         assertEquals(BLOCKED, flow.run("Фильтр", s -> true, line -> {}));
         assertEquals(3, attempts.get());
+    }
+
+    @Test
+    void rejectsDuplicateCriterionIdsAndUnsourcedCriteria() {
+        var criterion = new Criterion("AC-1", "Только свои", List.of("orders/access"));
+        assertThrows(IllegalArgumentException.class, () -> new Spec("Фильтр", List.of(criterion, criterion), List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new Criterion("AC-2", "Все статусы", List.of()));
     }
 
     @Test
