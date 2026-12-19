@@ -1,0 +1,66 @@
+package dev.devflow;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+
+import static dev.devflow.DeliveryWorkflow.*;
+
+@SpringBootApplication
+public class DevFlowApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(DevFlowApplication.class, args);
+    }
+
+    @Bean
+    ApplicationRunner run(ApplicationContext context) {
+        return args -> {
+            Consumer<String> log = System.out::println;
+            if (args.containsOption("task")) {
+                var analyst = new RagAnalyst(context.getBean(ChatModel.class),
+                        context.getBean(EmbeddingModel.class), log);
+                var draft = analyst.collect(option(args, "task", ""));
+                log.accept("Цель → " + draft.goal());
+                draft.criteria().forEach(c -> log.accept("Критерий → " + c));
+                draft.questions().forEach(q -> log.accept("Уточнить → " + q));
+                log.accept(draft.questions().isEmpty() ? "WAITING_APPROVAL" : "NEEDS_INPUT");
+                return;
+            }
+            var scope = Scope.valueOf(option(args, "scope", "fullstack").toUpperCase(Locale.ROOT));
+            log.accept("СИМУЛЯЦИЯ · согласование, код и результаты проверок заданы примером.");
+            var status = demo(scope).run("Фильтр заказов по статусу", spec -> true, log);
+            log.accept(status.name());
+        };
+    }
+
+    private static String option(ApplicationArguments args, String key, String fallback) {
+        var values = args.getOptionValues(key);
+        if (values == null) return fallback;
+        if (values.size() != 1 || values.getFirst().isBlank()) {
+            throw new IllegalArgumentException("Expected one value for --" + key);
+        }
+        return values.getFirst();
+    }
+
+    static DeliveryWorkflow demo(Scope scope) {
+        return new DeliveryWorkflow(
+                task -> new Spec(task, List.of("При выборе PAID видны только оплаченные заказы.",
+                        "Сброс фильтра возвращает все доступные заказы."), List.of()),
+                spec -> new Plan(scope, "GET /orders · необязательный status=PAID"),
+                (spec, plan, previous, feedback) -> new Patch("orders-api/" + (previous == null ? "v1" : "v2")),
+                (spec, plan, previous, feedback) -> new Patch("orders-ui/" + (previous == null ? "v1" : "v2")),
+                (spec, plan, patches) -> patches.values().stream().anyMatch(p -> p.reference().endsWith("v1"))
+                        ? new Report(false, "При сбросе фильтра список пуст. Ожидались все доступные заказы.")
+                        : new Report(true, "Оба критерия выполнены."),
+                (spec, plan, patches) -> new Report(true, "Блокирующих замечаний нет."));
+    }
+}

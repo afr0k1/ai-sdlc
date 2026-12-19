@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevFlow · Конструктор SDLC</title>
+<style>
+:root { color-scheme: light dark }
+body { margin: 3vw auto; max-width: 1080px; padding: 0 12px; background: light-dark(#f3f5fa,#101521) }
+</style>
+</head>
+<body>
+<div id="df-sdlc" lang="ru" aria-label="Конструктор процессов DevFlow">
+  <header><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="2"/><rect x="16" y="16" width="8" height="8" rx="2"/><path d="M10 6h6q4 0 4 4v6M6 10v6q0 4 4 4h6"/></svg><strong>DevFlow</strong><span> / </span>Конструктор SDLC</header>
+  <div class="df-bar">
+    <select id="df-template" aria-label="Шаблон процесса"><option value="feature">Новая функция</option><option value="fix">Срочное исправление</option></select>
+    <select id="df-scope" aria-label="Область изменений"><option value="both">Backend + Frontend</option><option value="be">Backend</option><option value="fe">Frontend</option></select>
+    <button class="major" id="df-sim">▷ Пробный запуск</button>
+  </div>
+  <div class="df-body">
+    <section class="df-canvas" aria-label="Схема процесса">
+      <div id="df-start"></div>
+      <div id="df-nodes"></div>
+      <div id="df-end" aria-live="polite">Готово к слиянию</div>
+    </section>
+    <aside id="df-inspect" aria-live="polite"></aside>
+  </div>
+</div>
+<style>
+#df-sdlc{--ink:light-dark(#192636,#e4e9f4);--dim:light-dark(#58687b,#a1aec4);--base:light-dark(#fff,#181f2b);--bg:light-dark(#f6f8fb,#121722);--edge:light-dark(#dae1eb,#374052);--brand:light-dark(#4a45bb,#b8b2ff);--soft:light-dark(#eeedff,#292745);--ok:light-dark(#116854,#83dfbf);--radius:9px;--space:10px;font:14px/1.35 "Segoe UI",sans-serif;border:1px solid var(--edge);background:var(--base);color:var(--ink);border-radius:14px;overflow:hidden;container-type:inline-size}
+#df-sdlc *{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
+#df-sdlc header,#df-sdlc .df-bar,#df-sdlc .df-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#df-sdlc header{font-size:13px;font-weight:500;color:var(--dim);padding:15px 82px 14px 18px;border-bottom:1px solid var(--edge)}
+#df-sdlc header strong{font-size:17px;color:var(--ink);letter-spacing:-.4px}
+#df-sdlc header svg{color:var(--brand)}
+#df-sdlc .df-bar{padding:12px 18px;border-bottom:1px solid var(--edge)}
+#df-sdlc :is(button,input,select){background:var(--base);color:var(--ink);border:1px solid var(--edge);border-radius:var(--radius);padding:8px 10px;font:inherit;max-width:100%;height:auto;min-height:36px}
+#df-sdlc button{cursor:pointer;font-weight:500}
+#df-sdlc button:hover:not(:disabled){border-color:var(--brand)}
+#df-sdlc button:disabled{opacity:.55;cursor:default}
+#df-sdlc .major{background:var(--brand);color:light-dark(#fff,#16132c);border-color:var(--brand);font-weight:600}
+#df-sim{margin-left:auto}
+#df-sdlc .df-body{display:grid;grid-template-columns: minmax(0,1.55fr) minmax(272px,1fr)}
+#df-sdlc .df-canvas{background:radial-gradient(var(--edge) .9px,transparent 1px) 0 0/14px 14px,var(--bg);padding:16px clamp(14px,4cqw,42px);display:flex;flex-direction:column;justify-content:center}
+#df-nodes{width:100%;max-width:445px;align-self:center}
+#df-start,#df-end{font-size:12px;font-weight:600;align-self:center;border:1px solid var(--edge);border-radius:18px;background:var(--base);padding:5px 15px}
+#df-end{color:var(--ok)}
+#df-end.finished{box-shadow:0 0 0 2px var(--ok)}
+#df-sdlc .df-line{height:var(--space);width:2px;background:color-mix(in srgb,var(--dim) 40%,var(--edge));margin:auto}
+#df-sdlc .df-step{display:flex;align-items:center;text-align:left;width:100%;padding:8px 10px;gap:9px;font-size:13px;flex-wrap:wrap;box-shadow:0 1px 2px color-mix(in srgb,var(--ink) 5%,transparent)}
+#df-sdlc .df-step[aria-pressed=true]{border-color:var(--brand);background:var(--soft);box-shadow:0 0 0 1px var(--brand)}
+#df-sdlc .df-step:disabled{opacity:1}
+#df-sdlc .df-num{color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+#df-sdlc .df-step strong{font-size:13px;font-weight:600;flex:1 1 124px}
+#df-sdlc .df-tag{color:var(--brand);font-size:12px;font-weight:500;max-width:100%}
+#df-sdlc .person{color:var(--ok)}
+#df-sdlc .service{color:var(--dim)}
+#df-inspect{border-left:1px solid var(--edge);padding:19px;display:grid;align-content:start;gap:14px}
+#df-inspect h3{margin:0;font:600 17px/1.3 "Segoe UI",sans-serif;letter-spacing:-.3px}
+#df-inspect label,#df-sdlc .df-info{display:grid;gap:5px;color:var(--dim);font-size:12px;font-weight:500}
+#df-inspect :is(input,select,.df-value){width:100%;font-size:14px;color:var(--ink);font-weight:400}
+#df-sdlc .df-note{font-size:12px;color:var(--dim);padding-top:12px;border-top:1px solid var(--edge)}
+#df-sdlc .df-kicker{font-size:11px;letter-spacing:1px;font-weight:600;color:var(--brand);text-transform:uppercase}
+#df-sdlc .df-actions button{font-size:13px}
+@container (max-width:590px){#df-sdlc .df-body{grid-template-columns:1fr}#df-inspect{border:0;border-top:1px solid var(--edge)}#df-sdlc .df-bar>*{flex:1 1 182px}#df-sdlc .df-canvas{padding:14px}#df-sdlc .df-step{gap:5px}#df-sdlc header{padding-right:60px}}
+@media(pointer:coarse){#df-sdlc :is(button,input,select){min-height:44px}#df-sdlc :is(input,select){font-size:16px}}
+</style>
+<script>
+(()=>{
+const root=document.getElementById("df-sdlc")
+const get=id=>root.querySelector("#df-"+id)
+const actors=["AI-аналитик + RAG","Бизнес-аналитик","Владелец продукта","AI-архитектор","Техлид","QA-инженер","AI-тестировщик","AI-разработчик","Разработчик","CI","Ревьюер","UX-дизайнер"]
+const step=(id,title,role,result,back="")=>({id,title,role,result,back})
+const tail=()=>[step("dev","Разработка",7,"Изменения в PR и новый SHA"),step("ci","Обязательные тесты",9,"Успешный CI для текущего SHA","dev"),step("review","Одобрение PR",10,"Одобрение текущего SHA","dev")]
+const initial=()=>({
+feature:[step("req","Сбор требований",0,"Цель и критерии приёмки"),step("approve","Согласование",2,"Утверждённая версия требований","req"),step("plan","Системный анализ",3,"План и контракт API","req"),step("qa","Сценарии приёмки",5,"Проверки по каждому критерию","plan"),...tail()],
+fix:[step("bug","Локализация дефекта",8,"Причина и шаги воспроизведения"),step("repro","Воспроизведение",5,"Тест, выявляющий ошибку","bug"),step("limit","Границы исправления",4,"Согласованный объём изменений","bug"),...tail()]})
+let data=initial(),key="feature",scope="both",pos=2,test=false,returns=0,message=""
+const rows=()=>data[key]
+const el=(tag,txt,cls)=>{let n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n}
+const panel=get("inspect")
+const name=s=>s.id==="dev"?s.title+" · "+({both:"BE ∥ FE",fe:"FE",be:"BE"})[scope]:s.title
+function change(){render()}
+function graph(){
+ const holder=get("nodes");holder.replaceChildren()
+ rows().forEach((s,i)=>{
+  const b=el("button",undefined,"df-step")
+  b.setAttribute("aria-pressed",String(pos===i))
+  const tag=actors[s.role]
+  b.append(el("span",test&&i<pos?"✓":String(i+1).padStart(2,"0"),"df-num"),el("strong",name(s)),el("span",tag, "df-tag "+(s.role===9?"service":tag.startsWith("AI")?"":"person")))
+  b.disabled=test;b.onclick=()=>{pos=i;change()}
+  holder.append(el("div",undefined,"df-line"),b)
+ });holder.append(el("div",undefined,"df-line"))
+ get("end").classList.toggle("finished",pos===rows().length)
+}
+function field(label,value,options,edit){
+ const l=el("label",label),f=el(options?"select":"input")
+ if(options)for(const [v,t] of options){const o=el("option",t);o.value=v;f.append(o)}
+ f.value=value
+ if(options)f.onchange=()=>{edit(f.value);change()}
+ else{
+  f.maxLength=52
+  f.onchange=()=>{f.value=f.value.trim()||value;edit(f.value);graph();panel.querySelector("h3").textContent=name(rows()[pos])}
+ }
+ l.append(f);panel.append(l)
+}
+function info(label,value){const d=el("div",label,"df-info");d.append(el("div",value,"df-value"));panel.append(d)}
+function action(group,label,fn,primary=false){const b=el("button",label,primary?"major":"");b.onclick=fn;group.append(b)}
+function render(){
+ const a=rows(),s=a[pos],before=a.slice(0,pos),actions=el("div",undefined,"df-actions")
+ get("template").value=key;get("scope").value=scope
+ get("template").disabled=get("scope").disabled=test
+ get("sim").textContent=test?"← К настройке":"▷ Пробный запуск"
+ get("start").textContent=key==="feature"?"Бизнес-запрос":"Сообщение об ошибке"
+ graph();panel.replaceChildren()
+ panel.append(el("div",test?"Симуляция · "+Math.min(pos+1,a.length)+" / "+a.length:"Настройка этапа · "+(pos+1),"df-kicker"))
+ if(!s){panel.append(el("h3","Готово к слиянию"));info("Проверки","CI пройден · PR одобрен");info("Возвраты",String(returns));panel.append(el("div","Пробный запуск завершён. Действия в репозитории не выполнялись.","df-note"));return}
+ panel.append(el("h3",name(s)))
+ if(test){
+  info("Исполнитель",actors[s.role]);info("Ожидаемый результат",s.result)
+  if(message)info("Последнее событие",message)
+  if(returns>2){info("Остановлено","Лимит доработок исчерпан. Требуется решение руководителя.");return}
+  action(actions,s.id==="review"||s.id==="approve"?"Одобрить":s.id==="ci"?"Тесты прошли":"Выполнено",()=>{message=s.result;pos++;render()},true)
+  if(s.back)action(actions,s.id==="ci"?"Тесты упали":"Вернуть",()=>{const dest=a.findIndex(x=>x.id===s.back);if(dest>=0){returns++;if(returns<=2){message="Возврат с этапа «"+s.title+"»";pos=dest}else message="Требуется повторная доработка";render()}})
+  panel.append(actions,el("div","Возвраты · "+returns+" из 2 допустимых","df-note"));return
+ }
+ const locked=["review","ci","approve"].includes(s.id)
+ if(locked){info("Исполнитель",actors[s.role]);info("Условие перехода",s.result)}
+ else{
+  field("Название",s.title,null,v=>s.title=v)
+  field("Исполнитель",s.role,actors.map((t,i)=>[i,t]).filter(([i])=>i!==9),v=>s.role=Number(v))
+  field("Обязательный результат",s.result,null,v=>s.result=v)
+ }
+ if(before.length&&!locked)field("При замечаниях",s.back,[["","Остановить"],...before.map(r=>[r.id,r.title])],v=>s.back=v)
+ else if(s.back)info("При замечаниях","Вернуть на этап «"+a.find(r=>r.id===s.back)?.title+"»")
+ info("После успеха",a[pos+1]?name(a[pos+1]):"Готово к слиянию")
+ if(!["review","ci","dev"].includes(s.id)&&a.length<12)action(actions,"+ Добавить этап после",()=>{a.splice(pos+1,0,step("new"+Date.now(),"Проверка UX",11,"Заключение дизайнера",s.id));pos++;change()})
+ if(s.id.startsWith("new"))action(actions,"Удалить",()=>{a.forEach(r=>{if(r.back===s.id)r.back=a[pos-1].id});a.splice(pos,1);pos--;change()})
+ panel.append(actions,el("div",locked?"Обязательное решение закреплено политикой проекта.":"Для перехода нужен результат этапа. Лимит возвратов на задачу — два.","df-note"))
+}
+get("template").onchange=e=>{key=e.target.value;pos=0;change()}
+get("scope").onchange=e=>{scope=e.target.value;change()}
+let prior=0
+get("sim").onclick=()=>{if(!test)prior=pos;test=!test;pos=test?0:Math.min(prior,rows().length-1);returns=0;message="";render()}
+render()
+})()
+</script>
+
+</body>
+</html>
