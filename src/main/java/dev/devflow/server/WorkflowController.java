@@ -40,10 +40,11 @@ class WorkflowController {
     private final EvidenceGate evidence;
     private final PilotAuthentication authentication;
     private final DraftPublicationGate publication;
+    private final RequirementsDraftGate requirements;
 
     WorkflowController(PostgresWorkflowStore store, Clock clock, PostgresJobQueue queue,
                        EvidenceGate evidence, PilotAuthentication authentication, DraftPublicationGate publication,
-                       @Value("${devflow.api.operator}") String operator) {
+                       RequirementsDraftGate requirements, @Value("${devflow.api.operator}") String operator) {
         if (!operator.matches("[A-Za-z0-9_.-]{1,80}")) {
             throw new IllegalArgumentException("Invalid DEVFLOW_OPERATOR");
         }
@@ -54,11 +55,13 @@ class WorkflowController {
         this.evidence = evidence;
         this.authentication = authentication;
         this.publication = publication;
+        this.requirements = requirements;
     }
 
     record PublishTemplate(String process, int version, List<Step> steps) {}
     record PublishTemplateVersion(int baseVersion, List<Step> steps) {}
-    record StartRun(String process, String request) {}
+    record StartRun(String process, String request, Boolean requirementsDraftRequired) {}
+    record DraftRequirements(int revision) {}
     record ReviseRun(int revision, String request) {}
     record DecideRun(int revision, DecisionKind decision, String commit) {}
     record BindEvidence(int revision, String commit, List<Criterion> criteria) {}
@@ -138,13 +141,31 @@ class WorkflowController {
             throw new Conflict("Pilot process requires a separate CI token");
         }
         String request = validateRequest(body.request());
-        Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection, flow.start(body.process(), request, authentication.requiresEvidenceForNewRuns())));
+        boolean draftRequired = Boolean.TRUE.equals(body.requirementsDraftRequired());
+        if (draftRequired) {
+            requirements.requireAvailable();
+        }
+        Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection,
+                flow.start(body.process(), request, authentication.requiresEvidenceForNewRuns(), draftRequired)));
         return ResponseEntity.created(URI.create("/api/runs/" + run.id())).body(run);
     }
 
     @GetMapping("/api/runs/{id}")
     Run show(@PathVariable("id") UUID id) {
         return store.apply(false, flow -> flow.show(id));
+    }
+
+    @GetMapping("/api/runs/{id}/requirements-draft")
+    ResponseEntity<RequirementDraft> requirementsDraft(@PathVariable("id") UUID id) {
+        return requirements.current(id).map(WorkflowController::noStore)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @PostMapping("/api/runs/{id}/requirements-draft")
+    ResponseEntity<RequirementDraft> prepareRequirements(@PathVariable("id") UUID id,
+                                                          @RequestBody DraftRequirements body) {
+        checkRevision(body.revision());
+        return noStore(requirements.prepare(id, body.revision()));
     }
 
     @PostMapping("/api/runs/{id}/revisions")

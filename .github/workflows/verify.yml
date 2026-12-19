@@ -55,6 +55,12 @@ jobs:
           DEVFLOW_DB_PASSWORD: local-ci-password
           DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
           DEVFLOW_CI_TOKEN: local-integration-ci-evidence-token-only
+      - run: bash scripts/smoke-rag-server.sh
+        env:
+          DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
+          DEVFLOW_DB_USER: devflow_ci
+          DEVFLOW_DB_PASSWORD: local-ci-password
+          DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
       - run: bash scripts/run-pilot-tests.sh --pull-image
       - run: bash scripts/smoke-pilot-runner.sh
         env:
