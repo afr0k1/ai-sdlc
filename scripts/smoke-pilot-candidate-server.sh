@@ -3,14 +3,15 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-if [[ $# != 4 ]]; then
-    printf 'Usage: %s FULL_BASE_SHA BACKEND_ARTIFACT_DIR FRONTEND_ARTIFACT_DIR FULLSTACK_ARTIFACT_DIR\n' "$0" >&2
+if [[ $# != 4 && $# != 5 ]]; then
+    printf 'Usage: %s FULL_BASE_SHA BACKEND_ARTIFACT_DIR FRONTEND_ARTIFACT_DIR FULLSTACK_ARTIFACT_DIR [FAILED_FULLSTACK_DIR]\n' "$0" >&2
     exit 2
 fi
 base_sha=$1
 artifacts=$2
 frontend_artifacts=$3
 fullstack_artifacts=$4
+failed_artifacts=${5:-}
 jar="$root/build/libs/devflow-0.1.0-SNAPSHOT.jar"
 if [[ ! -f $jar ]]; then
     printf 'Build with: ./gradlew clean check bootJar\n' >&2
@@ -359,4 +360,45 @@ if [[ -n ${DEVFLOW_SMOKE_OLLAMA_URL:-} ]]; then
     assert_json "$awaiting_review" '.status == "WAITING_REVIEW" and .reviewApprovedRevision == null'
     request 200 operator POST "$path/decisions" "$(review "$expected_commit")" >/dev/null
     printf 'Verified operator command smoke passed: reads approved scope, binds exact evidence, and never approves review.\n'
+fi
+
+if [[ -n $failed_artifacts ]]; then
+    candidate=$(cat "$failed_artifacts/commit.txt")
+    [[ $candidate =~ $sha_pattern && $candidate != "$base_sha" && $candidate != "$joint_candidate" &&
+       $(cat "$failed_artifacts/base-commit.txt") == "$base_sha" &&
+       $(cat "$failed_artifacts/backend-commit.txt") == "$candidate" &&
+       $(cat "$failed_artifacts/frontend-commit.txt") == "$candidate" ]]
+    process="pilot-order-stack-repair-$(date +%s)-$BASHPID-$RANDOM"
+    template=$(jq -cn --arg process "$process" \
+        '{process:$process,version:1,steps:["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}')
+    request 201 operator POST /api/templates "$template" >/dev/null
+    run=$(request 201 operator POST /api/runs "$(jq -cn --arg process "$process" \
+        '{process:$process,request:"Use ascending order and polite announcements"}')")
+    run_id=$(jq -er .id <<<"$run")
+    path="/api/runs/$run_id"
+    request 200 operator POST "$path/decisions" '{"revision":1,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
+    wait_for_job "$run_id" 1
+    request 204 operator GET "$path/repair-suggestion" >/dev/null
+    binding=$(candidate_body "$candidate" | jq '.direction = "DESC" | .frontendRole = "ALERT"')
+    request 200 operator POST "$path/pilot-candidate" "$binding" >/dev/null
+    request 204 operator GET "$path/repair-suggestion" >/dev/null
+    jq -cn --arg runId "$run_id" --arg commit "$candidate" \
+        --rawfile junitXml "$failed_artifacts/TEST-junit-jupiter.xml" \
+        --rawfile frontendJunitXml "$failed_artifacts/frontend-junit.xml" \
+        '{runId:$runId,revision:1,commit:$commit,junitXml:$junitXml,
+          frontendCommit:$commit,frontendJunitXml:$frontendJunitXml}' >"$work/repair-submission.json"
+    failure=$(request 200 ci POST /api/ci/evidence "@$work/repair-submission.json")
+    assert_json "$failure" '.report.passed == false and ([.report.criteria[] | select(.passed == false) | .id]
+        == ["AC-3","AC-7","AC-8"])'
+    request 401 ci GET "$path/repair-suggestion" >/dev/null
+    suggestion=$(request 200 operator GET "$path/repair-suggestion")
+    assert_json "$suggestion" '.revision == 1 and .candidateCommit == $sha and .scope == "FULLSTACK"
+        and .reason == "REVIEWED_CORRECTION_AVAILABLE" and .originalDirection == "DESC" and .originalFrontendRole == "ALERT"
+        and .suggestion == {direction:"ASC",frontendRole:"STATUS",criterionIds:["AC-3","AC-7","AC-8"]}' --arg sha "$candidate"
+    request 409 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
+    request 409 operator GET "$path/draft-pr" >/dev/null
+    revised=$(request 200 operator POST "$path/revisions" '{"revision":1,"request":"Keep ascending sort and polite status"}')
+    assert_json "$revised" '.revision == 2 and .status == "WAITING_REQUIREMENTS"'
+    request 204 operator GET "$path/repair-suggestion" >/dev/null
+    printf 'Repair suggestion smoke passed: exact failed Java and Node criteria, no implicit approval, and no stale advice.\n'
 fi
