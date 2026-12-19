@@ -1,24 +1,17 @@
 package dev.devflow.server;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Clock;
 
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.json.JsonMapper;
 
 import dev.devflow.process.PostgresWorkflowStore;
+import dev.devflow.evidence.PostgresEvidenceStore;
 import dev.devflow.process.PostgresJobQueue;
 
 @Configuration(proxyBeanMethods = false)
@@ -68,29 +61,15 @@ class ServerConfiguration {
     }
 
     @Bean
-    OncePerRequestFilter localOperatorAuthentication(@Value("${devflow.api.token}") String token) {
-        if (!token.matches("[A-Za-z0-9_-]{32,128}")) {
-            throw new IllegalArgumentException("Configure DEVFLOW_API_TOKEN with 32–128 token characters");
-        }
-        byte[] expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
-        return new OncePerRequestFilter() {
-            @Override
-            protected boolean shouldNotFilter(HttpServletRequest request) {
-                return request.getMethod().equals("GET")
-                        && request.getRequestURI().equals(request.getContextPath() + "/health");
-            }
+    PostgresEvidenceStore evidenceStore(PGSimpleDataSource database) {
+        var store = new PostgresEvidenceStore(database, JsonMapper.builder().build());
+        store.initialize();
+        return store;
+    }
 
-            @Override
-            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
-                                            FilterChain chain) throws IOException, ServletException {
-                String supplied = request.getHeader("Authorization");
-                if (supplied == null || !MessageDigest.isEqual(expected, supplied.getBytes(StandardCharsets.UTF_8))) {
-                    response.setHeader("WWW-Authenticate", "Bearer");
-                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                    return;
-                }
-                chain.doFilter(request, response);
-            }
-        };
+    @Bean
+    PilotAuthentication localPilotAuthentication(@Value("${devflow.api.token}") String operator,
+                                                  @Value("${devflow.ci.token}") String ci) {
+        return new PilotAuthentication(operator, ci);
     }
 }
