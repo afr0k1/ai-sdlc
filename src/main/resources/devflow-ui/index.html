@@ -183,6 +183,14 @@
               <p class="small">Не пройдены: <span id="repair-criteria" class="repair-criteria"></span></p>
               <p class="muted small">Изменения не применены. Если предложение подходит, создайте новую ревизию вручную.</p>
             </section>
+            <p id="comparison-status" class="repair-status muted small" role="status" hidden></p>
+            <section id="comparison-panel" class="repair-panel comparison-panel" aria-labelledby="comparison-title" hidden>
+              <p class="eyebrow">Два отчёта CI</p>
+              <h3 id="comparison-title">Результат исправления</h3>
+              <p id="comparison-summary" class="small"></p>
+              <ul id="comparison-commits" class="repair-changes"></ul>
+              <p class="small">Теперь пройдены: <span id="comparison-criteria" class="repair-criteria"></span></p>
+            </section>
           </section>
 
           <section id="history-panel" class="panel" aria-labelledby="history-title" hidden>

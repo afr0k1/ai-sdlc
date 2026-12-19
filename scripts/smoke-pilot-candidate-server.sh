@@ -403,5 +403,27 @@ if [[ -n $failed_artifacts ]]; then
     revised=$(request 200 operator POST "$path/revisions" '{"revision":1,"request":"Keep ascending sort and polite status"}')
     assert_json "$revised" '.revision == 2 and .status == "WAITING_REQUIREMENTS"'
     request 204 operator GET "$path/repair-suggestion" >/dev/null
-    printf 'Repair suggestion smoke passed: exact failed Java and Node criteria, no implicit approval, and no stale advice.\n'
+    request 204 operator GET "$path/repair-comparison?fromRevision=1" >/dev/null
+    request 200 operator POST "$path/decisions" '{"revision":2,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
+    wait_for_job "$run_id" 2
+    corrected=$(candidate_body "$joint_candidate" | jq '.revision = 2 | .frontendRole = "STATUS"')
+    request 200 operator POST "$path/pilot-candidate" "$corrected" >/dev/null
+    jq -cn --arg runId "$run_id" --arg commit "$joint_candidate" \
+        --rawfile junitXml "$fullstack_artifacts/TEST-junit-jupiter.xml" \
+        --rawfile frontendJunitXml "$fullstack_artifacts/frontend-junit.xml" \
+        '{runId:$runId,revision:2,commit:$commit,junitXml:$junitXml,
+          frontendCommit:$commit,frontendJunitXml:$frontendJunitXml}' >"$work/repair-corrected.json"
+    repaired=$(request 200 ci POST /api/ci/evidence "@$work/repair-corrected.json")
+    assert_json "$repaired" '.report.passed == true and (.report.criteria | length == 9)'
+    proof=$(request 200 operator GET "$path/repair-comparison?fromRevision=1")
+    assert_json "$proof" '.runId == $run and .beforeRevision == 1 and .afterRevision == 2 and
+        .beforeCommit == $bad and .afterCommit == $good and .beforePassedCount == 6 and
+        .afterPassedCount == 9 and .fixedCriterionIds == ["AC-3","AC-7","AC-8"]' \
+        --arg run "$run_id" --arg bad "$candidate" --arg good "$joint_candidate"
+    request 204 operator GET "$path/repair-comparison?fromRevision=2" >/dev/null
+    if [[ ${DEVFLOW_VERIFY_REPAIR_UI:-false} == true ]]; then
+        DEVFLOW_UI_URL="$base" DEVFLOW_COMPARISON_UI_RUN_ID="$run_id" node "$root/scripts/smoke-comparison-ui.cjs"
+    fi
+    request 409 operator GET "$path/draft-pr" >/dev/null
+    printf 'Repair suggestion smoke passed: exact failed Java and Node criteria, no implicit approval, and 6/9 to 9/9 on the corrected revision.\n'
 fi

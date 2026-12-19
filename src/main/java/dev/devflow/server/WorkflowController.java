@@ -34,6 +34,7 @@ import dev.devflow.proposal.PilotRepairPolicy;
 import dev.devflow.proposal.PilotRepairPolicy.Reason;
 import dev.devflow.proposal.PilotRepairPolicy.Suggestion;
 import dev.devflow.proposal.PilotEdit.Direction;
+import dev.devflow.proposal.PilotRepairComparison.Proof;
 
 @RestController
 @Profile("server")
@@ -231,6 +232,14 @@ class WorkflowController {
                         result.originalDirection(), result.originalFrontendRole(), result.suggestion().orElse(null),
                         result.reason()))
                 .map(WorkflowController::noStore).orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/api/runs/{id}/repair-comparison")
+    ResponseEntity<Proof> repairComparison(@PathVariable("id") UUID id,
+                                           @RequestParam("fromRevision") int fromRevision) {
+        checkRevision(fromRevision);
+        return evidence.compareRepair(id, fromRevision).map(WorkflowController::noStore)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping(PilotAuthentication.CI_PATH)

@@ -181,3 +181,6 @@ select:disabled, textarea:disabled { opacity: .63; }
 .repair-criteria { display: inline-flex; gap: .25rem; flex-wrap: wrap; }
 .repair-criteria a { color: var(--green-dark); padding-inline: .27rem; text-decoration-thickness: .075em; text-underline-offset: .15em; }
 .evidence-item[id]:target { outline: 2px solid #6fae8c; outline-offset: 2px; scroll-margin-block: .8rem; }
+.comparison-panel .repair-changes li { display: grid; gap: .12rem; }
+.comparison-panel .repair-changes code { justify-self: start; max-width: 100%; }
+#comparison-summary { font-weight: 650; }

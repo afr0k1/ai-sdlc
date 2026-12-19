@@ -18,6 +18,8 @@ import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.VersionedWorkflow.Conflict;
 import dev.devflow.process.VersionedWorkflow.Run;
 import dev.devflow.process.VersionedWorkflow.Status;
+import dev.devflow.proposal.PilotRepairComparison;
+import dev.devflow.proposal.PilotRepairComparison.Proof;
 import dev.devflow.proposal.FrontendPilotEdit.Role;
 
 @Service
@@ -75,6 +77,21 @@ class EvidenceGate {
     java.util.Optional<Entry> view(UUID id) {
         return workflows.withWorkflow(false, (workflow, connection) ->
                 evidence.find(connection, id, workflow.show(id).revision()));
+    }
+
+    java.util.Optional<Proof> compareRepair(UUID id, int beforeRevision) {
+        return workflows.withWorkflow(false, (workflow, connection) -> {
+            Run run = workflow.show(id);
+            if (!isPilot(run.process()) || beforeRevision != run.revision() - 1) {
+                return java.util.Optional.empty();
+            }
+            var before = evidence.find(connection, id, beforeRevision).orElse(null);
+            var after = evidence.find(connection, id, run.revision()).orElse(null);
+            if (before == null || after == null) {
+                return java.util.Optional.empty();
+            }
+            return PilotRepairComparison.compare(before.contract(), before.report(), after.contract(), after.report());
+        });
     }
 
     Entry submit(UUID id, int revision, String commit, String xml, String frontendCommit, String frontendXml) {
