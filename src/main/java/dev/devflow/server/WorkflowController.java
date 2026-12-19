@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import dev.devflow.evidence.AcceptanceEvidence.Contract;
@@ -65,6 +66,28 @@ class WorkflowController {
     @GetMapping("/health")
     Map<String, String> health() {
         return store.apply(false, ignored -> Map.of("status", "UP"));
+    }
+
+    @GetMapping("/api/templates")
+    ResponseEntity<List<Template>> templates(@RequestParam(name = "limit", defaultValue = "100") int limit) {
+        validateLimit(limit);
+        return noStore(store.apply(false, flow -> flow.latestTemplates(limit)));
+    }
+
+    @GetMapping("/api/runs")
+    ResponseEntity<List<Run>> runs(@RequestParam(name = "limit", defaultValue = "100") int limit) {
+        validateLimit(limit);
+        return noStore(store.apply(false, flow -> flow.runs(limit)));
+    }
+
+    private static <T> ResponseEntity<T> noStore(T value) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(value);
+    }
+
+    private static void validateLimit(int limit) {
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("List limit must be between 1 and 100");
+        }
     }
 
     @PostMapping("/api/templates")

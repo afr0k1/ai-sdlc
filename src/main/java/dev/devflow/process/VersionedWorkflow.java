@@ -180,6 +180,20 @@ public final class VersionedWorkflow {
         return run;
     }
 
+    public List<Template> latestTemplates(int limit) {
+        var latest = new java.util.TreeMap<String, Template>();
+        for (Template current : state.templates().values()) {
+            latest.merge(current.process(), current, (left, right) -> left.version() >= right.version() ? left : right);
+        }
+        return latest.values().stream().limit(limit).toList();
+    }
+
+    public List<Run> runs(int limit) {
+        return state.runs().values().stream()
+                .sorted(java.util.Comparator.comparing(Run::process).thenComparing(Run::id))
+                .limit(limit).toList();
+    }
+
     public List<Run> waitingReviews() {
         return state.runs().values().stream().filter(run -> run.status() == Status.WAITING_REVIEW).toList();
     }

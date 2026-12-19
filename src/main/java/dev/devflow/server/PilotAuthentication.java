@@ -44,12 +44,14 @@ final class PilotAuthentication extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return request.getMethod().equals("GET") && pathIs(request, "/health");
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return request.getMethod().equals("GET") && (path.equals("/health") || OperatorUi.serves(path));
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws IOException, ServletException {
+        response.setHeader("Cache-Control", "no-store");
         boolean submission = request.getMethod().equals("POST") && pathIs(request, CI_PATH);
         byte[] expected = submission ? ci : operator;
         var headers = request.getHeaders("Authorization");

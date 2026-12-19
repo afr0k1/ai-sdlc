@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
@@ -71,3 +71,13 @@ jobs:
           DEVFLOW_DB_PASSWORD: local-ci-password
           DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
           DEVFLOW_CI_TOKEN: local-integration-ci-evidence-token-only
+      - name: Install Chromium for the operator smoke
+        run: |
+          npm install --prefix "$RUNNER_TEMP/devflow-ui" --no-audit --no-fund --save-exact playwright@1.58.2
+          "$RUNNER_TEMP/devflow-ui/node_modules/.bin/playwright" install chromium --only-shell
+      - run: NODE_PATH="$RUNNER_TEMP/devflow-ui/node_modules" bash scripts/run-operator-browser-smoke.sh
+        env:
+          DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
+          DEVFLOW_DB_USER: devflow_ci
+          DEVFLOW_DB_PASSWORD: local-ci-password
+          DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
