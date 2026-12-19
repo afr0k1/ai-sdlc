@@ -17,6 +17,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+without_credentials() {
+    env -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD "$@"
+}
 git -C "$root" show "$base:examples/order-filter/src/OrderFilter.java" >"$tmp/source.java"
 cat >"$tmp/model.py" <<'PY'
 import json
@@ -77,7 +80,8 @@ server = HTTPServer(("127.0.0.1", 0), Handler)
 pathlib.Path(sys.argv[1]).write_text(str(server.server_port), encoding="utf-8")
 server.serve_forever()
 PY
-python3 "$tmp/model.py" "$tmp/port" "$tmp/model-request.json" >"$tmp/model.log" 2>&1 &
+env -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD \
+    python3 "$tmp/model.py" "$tmp/port" "$tmp/model-request.json" >"$tmp/model.log" 2>&1 &
 pid=$!
 for ((i=0;i<50;i++)); do
     if [[ -s $tmp/port ]]; then break; fi
@@ -86,7 +90,7 @@ for ((i=0;i<50;i++)); do
 done
 [[ -s $tmp/port ]]
 printf 'Requesting proposal from local Ollama fixture...\n'
-if ! SPRING_AI_RETRY_MAX_ATTEMPTS=1 timeout --kill-after=5s 45s java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
+if ! SPRING_AI_RETRY_MAX_ATTEMPTS=1 without_credentials timeout --kill-after=5s 45s java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
     "--task=Ascending order ID; preserve ownership and status filtering" \
     "--out=$tmp/proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"; then
     if [[ -s $tmp/proposal.json ]]; then
@@ -102,7 +106,7 @@ jq -e '
 jq -e --arg sha "$base" '.baseCommit == $sha and .direction == "ASC"' "$tmp/proposal.json" >/dev/null
 
 printf 'Testing the ascending candidate...\n'
-bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
+without_credentials bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
 [[ $(cat "$tmp/pass/commit.txt") != "$base" && $(cat "$tmp/pass/base-commit.txt") == "$base" ]]
 grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/pass/proposal.diff"
 
@@ -110,7 +114,7 @@ grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/pass/propo
 jq '.direction = "DESC"' "$tmp/proposal.json" >"$tmp/descending.json"
 printf 'Testing that the descending candidate is rejected...\n'
 rc=0
-bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/descending.json" "$tmp/fail" || rc=$?
+without_credentials bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/descending.json" "$tmp/fail" || rc=$?
 [[ $rc == 1 ]]
 
 python3 - "$tmp/pass/TEST-junit-jupiter.xml" "$tmp/fail/TEST-junit-jupiter.xml" <<'PY'
@@ -125,3 +129,7 @@ for filename, sorting_should_fail in zip(sys.argv[1:], (False, True)):
     assert failed == ({"sortsFilteredOrdersById()"} if sorting_should_fail else set()), failed
 PY
 printf 'Proposal smoke passed: structured Ollama response, exact candidate commit, and independent ASC/DESC verification.\n'
+
+if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
+    bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass"
+fi

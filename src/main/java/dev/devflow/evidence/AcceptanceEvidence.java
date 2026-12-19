@@ -29,7 +29,26 @@ public final class AcceptanceEvidence {
         }
     }
 
-    public record Contract(UUID runId, int revision, String commit, List<Criterion> criteria) {
+    private static final List<Criterion> ORDER_FILTER_CRITERIA = List.of(
+            new Criterion("AC-1", List.of("OrderFilterTest#filtersByOwnerAndStatus()")),
+            new Criterion("AC-2", List.of("OrderFilterTest#clearingStatusStillLimitsToOwner()")),
+            new Criterion("AC-3", List.of("OrderFilterSortingTest#sortsFilteredOrdersById()")));
+
+    public record PilotCandidate(String baseCommit, String direction) {
+        public PilotCandidate {
+            baseCommit = normalizeCommit(baseCommit);
+            if (!"ASC".equals(direction) && !"DESC".equals(direction)) {
+                throw new IllegalArgumentException("Expected a typed pilot direction");
+            }
+        }
+    }
+
+    public record Contract(UUID runId, int revision, String commit, List<Criterion> criteria,
+                           PilotCandidate pilotCandidate) {
+        public Contract(UUID runId, int revision, String commit, List<Criterion> criteria) {
+            this(runId, revision, commit, criteria, null);
+        }
+
         public Contract {
             if (runId == null || revision < 1 || criteria == null || criteria.isEmpty() || criteria.size() > 500) {
                 throw new IllegalArgumentException("Contract requires a run, a positive revision and 1–500 criteria");
@@ -42,7 +61,17 @@ public final class AcceptanceEvidence {
                 }
             }
             criteria = List.copyOf(criteria);
+            if (pilotCandidate != null && (!criteria.equals(ORDER_FILTER_CRITERIA)
+                    || pilotCandidate.baseCommit().equals(commit))) {
+                throw new IllegalArgumentException("Pilot requires a distinct candidate and the fixed criteria");
+            }
         }
+    }
+
+    public static Contract orderFilterPilot(UUID runId, int revision, String baseCommit, String candidateCommit,
+                                            String direction) {
+        return new Contract(runId, revision, candidateCommit, ORDER_FILTER_CRITERIA,
+                new PilotCandidate(baseCommit, direction));
     }
 
     public enum Status { PASSED, FAILED, SKIPPED, AMBIGUOUS, MISSING }
