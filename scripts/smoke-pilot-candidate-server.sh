@@ -59,8 +59,12 @@ start_server() {
         printf 'Port %s already serves HTTP; choose another DEVFLOW_SMOKE_PORT.\n' "$port" >&2
         exit 1
     fi
+    local -a rag=()
+    if [[ -n ${DEVFLOW_SMOKE_OLLAMA_URL:-} ]]; then
+        rag+=(--devflow.rag.enabled=true "--spring.ai.ollama.base-url=$DEVFLOW_SMOKE_OLLAMA_URL")
+    fi
     DEVFLOW_GITHUB_TOKEN= java -jar "$jar" --spring.profiles.active=server --server.address=127.0.0.1 "--server.port=$port" \
-        --devflow.worker.enabled=true >"$work/server.log" 2>&1 &
+        --devflow.worker.enabled=true "${rag[@]}" >"$work/server.log" 2>&1 &
     pid=$!
     for ((attempt=0; attempt<60; attempt++)); do
         kill -0 "$pid" 2>/dev/null || break
@@ -321,3 +325,38 @@ stored=$(request 200 operator GET "$path/evidence")
 assert_json "$stored" '.contract.pilotCandidate.scope == "FULLSTACK" and .contract.pilotCandidate.frontendRole == "STATUS"
     and .report.passed == true and (.report.criteria | length == 9 and all(.passed))'
 printf 'Scoped pilot smoke passed: real Java and Node reports on a two-file candidate, exact SHA, and fail-closed review.\n'
+
+if [[ -n ${DEVFLOW_SMOKE_OLLAMA_URL:-} ]]; then
+    # Exercise the actual operator command from a persisted manual approval.
+    process="pilot-order-stack-command-$(date +%s)-$BASHPID-$RANDOM"
+    template=$(jq -cn --arg process "$process" \
+        '{process:$process,version:1,steps:["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}')
+    request 201 operator POST /api/templates "$template" >/dev/null
+    run=$(request 201 operator POST /api/runs "$(jq -cn --arg process "$process" \
+        '{process:$process,request:"Sort orders by ascending ID and announce empty results with a polite status",requirementsDraftRequired:true}')")
+    run_id=$(jq -er .id <<<"$run")
+    path="/api/runs/$run_id"
+    exercise_command() {
+        DEVFLOW_URL="$base" DEVFLOW_OLLAMA_URL="$DEVFLOW_SMOKE_OLLAMA_URL" \
+            bash "$root/scripts/run-verified-pilot.sh" "$run_id" 1 "$work/operator-candidate"
+    }
+    refused=0
+    exercise_command || refused=$?
+    [[ $refused == 2 && ! -e $work/operator-candidate ]]
+    draft=$(request 200 operator POST "$path/requirements-draft" '{"revision":1}')
+    assert_json "$draft" '.revision == 1 and (.spec.criteria | length == 2) and .spec.questions == []
+        and ([.spec.criteria[].sourceIds[]] | all(. == "request"))'
+    request 200 operator POST "$path/decisions" '{"revision":1,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
+    wait_for_job "$run_id" 1
+    exercise_command
+    expected_commit=$(cat "$work/operator-candidate/commit.txt")
+    [[ $expected_commit =~ $sha_pattern && $expected_commit != "$base_sha" ]]
+    result=$(request 200 operator GET "$path/evidence")
+    assert_json "$result" '.contract.pilotCandidate.scope == "FULLSTACK" and .contract.pilotCandidate.frontendRole == "STATUS"
+        and .contract.commit == $sha and .report.commit == $sha and .report.passed == true
+        and (.report.criteria | length == 9 and all(.passed))' --arg sha "$expected_commit"
+    awaiting_review=$(request 200 operator GET "$path")
+    assert_json "$awaiting_review" '.status == "WAITING_REVIEW" and .reviewApprovedRevision == null'
+    request 200 operator POST "$path/decisions" "$(review "$expected_commit")" >/dev/null
+    printf 'Verified operator command smoke passed: reads approved scope, binds exact evidence, and never approves review.\n'
+fi

@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def do_POST(self):
-        if self.path != "/api/chat":
+        if self.path not in ("/api/chat", "/api/embed"):
             self.send_error(404)
             return
         self.connection.settimeout(5)
@@ -65,13 +65,27 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             self.send_error(400)
             return
-        pathlib.Path(sys.argv[2]).write_text(json.dumps(query, ensure_ascii=False), encoding="utf-8")
-        frontend = "OrderView" in str(query.get("messages", []))
-        choice = {"role": "STATUS"} if frontend else {"direction": "ASC"}
-        response = json.dumps({
-            "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
-            "message": {"role": "assistant", "content": json.dumps(choice)},
-        }).encode()
+        if self.path == "/api/embed":
+            inputs = query["input"]
+            if isinstance(inputs, str):
+                inputs = [inputs]
+            result = {"model": query["model"], "embeddings": [[1.0, 0.0] for _ in inputs]}
+        else:
+            pathlib.Path(sys.argv[2]).write_text(json.dumps(query, ensure_ascii=False), encoding="utf-8")
+            messages = str(query.get("messages", []))
+            if "Ты бизнес-аналитик" in messages:
+                choice = {"goal": "Update order list behavior",
+                          "criteria": [
+                              {"text": "Sort orders by ascending ID", "sourceIds": ["request"]},
+                              {"text": "Announce empty results with a polite status", "sourceIds": ["request"]}
+                          ], "questions": []}
+            else:
+                choice = {"role": "STATUS"} if "OrderView" in messages else {"direction": "ASC"}
+            result = {
+                "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
+                "message": {"role": "assistant", "content": json.dumps(choice)},
+            }
+        response = json.dumps(result).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(response)))
@@ -204,5 +218,6 @@ PYTHON
 fi
 
 if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
-    bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" "$tmp/fullstack-pass"
+    DEVFLOW_SMOKE_OLLAMA_URL="http://127.0.0.1:$(cat "$tmp/port")" \
+        bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" "$tmp/fullstack-pass"
 fi
