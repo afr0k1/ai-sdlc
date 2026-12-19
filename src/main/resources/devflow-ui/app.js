@@ -86,6 +86,9 @@
     el("decisions").replaceChildren();
     el("evidence").replaceChildren();
     el("process").replaceChildren();
+    el("require-rag-draft").checked = false;
+    el("require-rag-draft").disabled = true;
+    el("require-rag-hint").textContent = "";
     el("template-hint").textContent = "";
     el("run-count").textContent = "0";
     clearRun();
@@ -101,6 +104,7 @@
     delete el("run-status").dataset.status;
     el("evidence").replaceChildren();
     el("decisions").replaceChildren();
+    clearRequirements();
   }
 
   async function api(path, signal, data) {
@@ -317,6 +321,7 @@
   }
 
   async function loadRun(id, signal) {
+    state.stale = true;
     const [run, job, evidence, decisions] = await Promise.all([
       api(endpoints(id), signal),
       api(endpoints(id, "/jobs"), signal),
@@ -326,11 +331,24 @@
     if (run?.id !== id || !Number.isInteger(run.revision) || run.revision < 1) {
       throw new Error("Unexpected run");
     }
+    let requirementsDraft = null;
+    let requirementsIssue = "";
+    if (run.requirementsDraftRequired === true) {
+      try {
+        requirementsDraft = await api(endpoints(id, "/requirements-draft"), signal);
+      } catch (error) {
+        if (error.status !== 503) throw error;
+        requirementsIssue = "Сервис черновиков требований сейчас недоступен.";
+      }
+    }
     const matches = (entry) => entry?.runId === id && entry?.revision === run.revision;
     state.stale = Boolean((job && !matches(job)) || (evidence && !matches(evidence.contract))
-        || (evidence?.report && !matches(evidence.report)));
+        || (evidence?.report && !matches(evidence.report)) || (requirementsDraft && !matches(requirementsDraft)));
+    const invalidDraft = Boolean(requirementsDraft && !wellFormedSpec(requirementsDraft.spec));
     state.detail = { run, job: state.stale ? null : job, evidence: state.stale ? null : evidence,
-      decisions: array(decisions) };
+      decisions: array(decisions), requirementsDraft: state.stale || invalidDraft ? null : requirementsDraft,
+      requirementsIssue: invalidDraft ? "Получен неполный черновик. Обновите карточку." : requirementsIssue,
+      invalidDraft };
     el("run-id").value = id;
     if (state.stale) announce("Во время загрузки изменилась ревизия. Нажмите «Обновить».", "error");
   }
@@ -446,6 +464,95 @@
       && report.commit === contract.commit);
   }
 
+  function wellFormedSpec(spec) {
+    const nonblank = (value) => typeof value === "string" && value.trim().length > 0;
+    return nonblank(spec?.goal) && Array.isArray(spec.criteria) && Array.isArray(spec.questions)
+      && (spec.criteria.length > 0 || spec.questions.length > 0) && spec.questions.every(nonblank)
+      && spec.criteria.every((criterion) => nonblank(criterion?.id) && nonblank(criterion.text)
+        && Array.isArray(criterion.sourceIds) && criterion.sourceIds.length > 0 && criterion.sourceIds.every(nonblank));
+  }
+
+  function clearRequirements() {
+    el("requirements-panel").hidden = true;
+    el("requirements-content").hidden = true;
+    el("requirements-goal").textContent = "";
+    el("requirements-status").textContent = "";
+    delete el("requirements-status").dataset.kind;
+    el("requirements-criteria").replaceChildren();
+    el("requirements-questions").replaceChildren();
+    el("prepare-requirements").hidden = true;
+    el("prepare-requirements").disabled = true;
+  }
+
+  function requirementsReady(detail) {
+    if (detail.run.requirementsDraftRequired !== true) return true;
+    const draft = detail.requirementsDraft;
+    return Boolean(draft?.runId === detail.run.id && draft.revision === detail.run.revision && wellFormedSpec(draft.spec)
+      && draft.spec.criteria.length > 0 && draft.spec.questions.length === 0);
+  }
+
+  function renderRequirements(detail, busy) {
+    if (detail.run.requirementsDraftRequired !== true) {
+      clearRequirements();
+      return;
+    }
+    const draft = state.stale ? null : detail.requirementsDraft;
+    const spec = draft?.spec;
+    const waiting = detail.run.status === "WAITING_REQUIREMENTS";
+    const button = el("prepare-requirements");
+    const status = el("requirements-status");
+    el("requirements-panel").hidden = false;
+    el("requirements-content").hidden = !spec;
+    el("requirements-goal").textContent = spec?.goal ?? "";
+    button.hidden = !waiting || Boolean(draft);
+    button.disabled = busy || state.stale || !waiting || Boolean(draft) || detail.invalidDraft;
+    status.dataset.kind = state.stale || detail.requirementsIssue ? "error" : "info";
+    if (state.stale) status.textContent = "Обновите карточку перед работой с черновиком.";
+    else if (detail.requirementsIssue) status.textContent = detail.requirementsIssue;
+    else if (!spec) status.textContent = "Черновик для этой ревизии ещё не подготовлен.";
+    else if (spec.questions.length) status.textContent = "Уточните открытые вопросы в новой ревизии требований.";
+    else status.textContent = "Черновик сохранён для текущей ревизии. Проверьте критерии перед согласованием.";
+
+    el("requirements-criteria").replaceChildren(...(spec?.criteria.map((criterion) => {
+      const row = node("li");
+      row.append(node("strong", "mono small break", criterion.id),
+        node("p", "criterion-text break", criterion.text),
+        node("p", "muted small break", "Источники: " + criterion.sourceIds.join(", ")));
+      return row;
+    }) ?? []));
+    el("requirements-questions").replaceChildren(...(spec?.questions.map((question) => node("li", "break", question)) ?? []));
+    if (spec && !spec.criteria.length) {
+      el("requirements-criteria").append(node("li", "muted small no-questions", "Критерии пока не сформулированы."));
+    }
+    if (spec && !spec.questions.length) {
+      el("requirements-questions").append(node("li", "muted small no-questions", "Открытых вопросов нет."));
+    }
+  }
+
+  async function prepareRequirements(id, revision, signal) {
+    let prepared;
+    try {
+      prepared = await api(endpoints(id, "/requirements-draft"), signal, { revision });
+    } catch (error) {
+      if (signal.aborted || ![429, 502, 503].includes(error.status)) throw error;
+      const message = error.status === 503 ? "Анализ требований недоступен. Проверьте настройки локального Ollama."
+        : error.status === 429 ? "Анализатор занят. Повторите попытку позже."
+          : "Локальный Ollama не подготовил черновик. Проверьте сервис и повторите.";
+      state.detail.requirementsIssue = message;
+      announce(message, "error");
+      return;
+    }
+    if (prepared?.runId !== id || prepared.revision !== revision || !wellFormedSpec(prepared.spec)) {
+      state.stale = true;
+      announce("Не удалось подтвердить черновик для показанной ревизии. Обновите карточку.", "error");
+      return;
+    }
+    await loadRun(id, signal);
+    if (!state.stale && state.detail.run.revision === revision && state.detail.requirementsDraft) {
+      announce("Черновик требований сохранён.");
+    }
+  }
+
   function renderRun(busy) {
     const detail = state.detail;
     el("run-detail").hidden = !detail;
@@ -467,10 +574,11 @@
     const waitingRequirements = run.status === "WAITING_REQUIREMENTS";
     const waitingReview = run.status === "WAITING_REVIEW";
     const ready = reviewReady(detail);
+    const draftReady = requirementsReady(detail);
     const mayRevise = waitingRequirements || waitingReview;
     el("approve-requirements").hidden = !waitingRequirements;
     el("approve-review").hidden = !waitingReview;
-    el("approve-requirements").disabled = busy || state.stale || !waitingRequirements;
+    el("approve-requirements").disabled = busy || state.stale || !waitingRequirements || !draftReady;
     el("approve-review").disabled = busy || state.stale || !waitingReview || !ready;
     el("revision-panel").hidden = !mayRevise;
     el("revise-request").disabled = busy || state.stale || !mayRevise;
@@ -482,12 +590,14 @@
     }
     let hint = "";
     if (state.stale) hint = "Обновите карточку, прежде чем отправлять новое решение.";
+    else if (waitingRequirements && !draftReady) hint = "Согласование доступно после подготовки критериев без открытых вопросов.";
     else if (waitingRequirements) hint = "Согласование относится только к показанной ревизии.";
     else if (waitingReview && job?.status !== "SUCCEEDED") hint = "Дождитесь подготовки проверок и обновите карточку.";
     else if (waitingReview && !ready) hint = "Для подтверждения нужен успешный отчёт CI для привязанного коммита.";
     else if (waitingReview) hint = "Подтвердите ревью вручную после проверки показанных данных.";
     else if (run.status === "SIMULATION_COMPLETE") hint = "Решения зарегистрированы. Эта панель не публикует код.";
     el("action-hint").textContent = hint;
+    renderRequirements(detail, busy);
     renderEvidence(evidence);
     renderDecisions(decisions);
   }
@@ -509,6 +619,12 @@
     el("process").disabled = busy || !state.templates.length;
     el("open-template-editor").disabled = busy || !template;
     el("request").disabled = busy;
+    const mayRequireDraft = template?.steps?.includes("REQUIREMENTS_APPROVAL") === true;
+    if (!mayRequireDraft) el("require-rag-draft").checked = false;
+    el("require-rag-draft").disabled = busy || !mayRequireDraft;
+    el("require-rag-hint").textContent = mayRequireDraft
+      ? "Согласование этой задачи потребует черновика без открытых вопросов."
+      : "Доступно только для шаблонов с согласованием требований.";
     el("start-run").disabled = busy || state.stale || !template;
     el("reload").disabled = busy;
     el("run-id").disabled = busy;
@@ -584,6 +700,7 @@
   }, "Добавляем недостающие шаблоны…", "Базовые шаблоны доступны."));
 
   el("process").addEventListener("change", () => {
+    el("require-rag-draft").checked = false;
     if (state.editor && state.editor.process !== el("process").value) clearTemplateEditor();
     render();
   });
@@ -630,8 +747,20 @@
       announce("Выберите опубликованный шаблон и заполните требования.", "error");
       return;
     }
-    perform((signal) => mutate("/api/runs", { process, request }, signal, null, "Запуск создан."),
-      "Создаём запуск…");
+    const rag = el("require-rag-draft");
+    const payload = { process, request };
+    if (rag.checked && !rag.disabled) payload.requirementsDraftRequired = true;
+    perform(async (signal) => {
+      const previousStale = state.stale;
+      try {
+        await mutate("/api/runs", payload, signal, null, "Запуск создан.");
+        if (!signal.aborted) rag.checked = false;
+      } catch (error) {
+        if (signal.aborted || error.status !== 503 || !payload.requirementsDraftRequired) throw error;
+        state.stale = previousStale;
+        announce("Анализ требований недоступен. Проверьте настройки сервера или снимите флажок и запустите без RAG.", "error");
+      }
+    }, "Создаём запуск…");
   });
 
   function open(id) {
@@ -673,6 +802,11 @@
       signal, run.id, isReview ? "Ревью подтверждено." : "Требования согласованы."), "Записываем решение…");
   }
 
+  el("prepare-requirements").addEventListener("click", () => {
+    if (!state.detail || el("prepare-requirements").disabled) return;
+    const { id, revision } = state.detail.run;
+    perform((signal) => prepareRequirements(id, revision, signal), "Готовим черновик требований…");
+  });
   el("approve-requirements").addEventListener("click", () => approve("APPROVE_REQUIREMENTS"));
   el("approve-review").addEventListener("click", () => approve("APPROVE_REVIEW"));
   window.addEventListener("pagehide", () => cleanup());

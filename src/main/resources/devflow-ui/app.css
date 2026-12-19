@@ -151,3 +151,20 @@ select:disabled, textarea:disabled { opacity: .63; }
 .template-history summary { color: var(--green-dark); font-size: .82rem; font-weight: 730; cursor: pointer; }
 .template-history-list { list-style: none; padding: 0; margin: .45rem 0 0; display: grid; gap: .34rem; max-height: 14rem; overflow: auto; }
 .template-history-list li { padding: .38rem .48rem; background: #f9fbf9; border: 1px solid var(--line); border-radius: .4rem; }
+
+.rag-draft-option { margin-top: .24rem; max-width: 100%; }
+.rag-draft-option .template-toggle { align-items: flex-start; }
+.rag-draft-option input { margin-top: .14rem; }
+.rag-draft-option .muted { padding-left: 1.42rem; }
+.requirements-card { margin-block: .8rem; padding: .72rem; border: 1px solid var(--line); border-radius: .55rem; background: #f8fbf8; }
+.requirements-heading { margin-bottom: .35rem; }
+.requirements-heading h3 { margin: 0; font-size: .9rem; }
+.requirements-card h4 { margin: .65rem 0 .23rem; font-size: .8rem; }
+.requirements-card [data-kind="error"] { color: var(--red); }
+#requirements-goal { white-space: pre-wrap; }
+.criteria-list { display: grid; gap: .38rem; list-style: none; padding: 0; margin: 0; }
+.criteria-list > li { padding: .46rem .58rem; border: 1px solid var(--line); border-radius: .42rem; background: var(--panel); }
+.criterion-text { margin-top: .14rem; white-space: pre-wrap; }
+.requirements-questions { margin: 0; padding-inline-start: 1.1rem; }
+.requirements-questions li { padding-block: .1rem; }
+.requirements-questions .no-questions, .criteria-list .no-questions { list-style: none; }

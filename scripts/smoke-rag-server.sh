@@ -269,4 +269,12 @@ request 503 POST /api/runs "$(jq -cn --arg process "$process" \
     '{process:$process,request:"Not sent to the model",requirementsDraftRequired:true}')" >/dev/null
 assert_chat_calls 2
 
+if [[ ${DEVFLOW_VERIFY_RAG_UI:-false} == true ]]; then
+    stop_server
+    start_server
+    DEVFLOW_UI_URL="$base" DEVFLOW_RAG_UI_PROCESS="$process" \
+        node "$repo_dir/scripts/smoke-rag-ui.cjs"
+    assert_chat_calls 4
+fi
+
 printf 'RAG server smoke passed: real Ollama adapters, citation checks, revision gate, idempotent drafting and restart durability.\n'

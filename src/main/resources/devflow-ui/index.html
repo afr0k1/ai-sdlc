@@ -63,6 +63,13 @@
               </div>
               <label for="request">Требования</label>
               <textarea id="request" rows="4" maxlength="16000" placeholder="Что нужно сделать и как это проверить?" required></textarea>
+              <div class="rag-draft-option">
+                <label class="template-toggle">
+                  <input id="require-rag-draft" type="checkbox" aria-describedby="require-rag-hint" disabled>
+                  <span>Требовать черновик с RAG</span>
+                </label>
+                <p id="require-rag-hint" class="muted small"></p>
+              </div>
               <button id="start-run" class="button primary wide" type="submit">Запустить</button>
             </form>
           </section>
@@ -128,6 +135,21 @@
                 <span id="run-status" class="badge"></span>
               </div>
               <p id="run-request" class="request-text break"></p>
+              <section id="requirements-panel" class="requirements-card" aria-labelledby="requirements-title" hidden>
+                <div class="heading-row requirements-heading">
+                  <h3 id="requirements-title">Черновик требований</h3>
+                  <button id="prepare-requirements" class="button secondary" type="button" disabled>Подготовить черновик</button>
+                </div>
+                <p id="requirements-status" class="muted small" role="status"></p>
+                <div id="requirements-content" hidden>
+                  <h4>Цель</h4>
+                  <p id="requirements-goal" class="break"></p>
+                  <h4>Критерии приёмки</h4>
+                  <ol id="requirements-criteria" class="criteria-list"></ol>
+                  <h4>Открытые вопросы</h4>
+                  <ul id="requirements-questions" class="requirements-questions"></ul>
+                </div>
+              </section>
               <div class="run-actions">
                 <p id="action-hint" class="muted small"></p>
                 <div class="button-row">
