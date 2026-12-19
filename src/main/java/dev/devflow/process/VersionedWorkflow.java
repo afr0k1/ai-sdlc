@@ -180,6 +180,32 @@ public final class VersionedWorkflow {
         return run;
     }
 
+    public List<Template> templateVersions(String process, int limit) {
+        var versions = state.templates().values().stream()
+                .filter(template -> template.process().equals(process))
+                .sorted(java.util.Comparator.comparingInt(Template::version).reversed())
+                .limit(limit).toList();
+        if (versions.isEmpty()) {
+            throw new NotFound("No published process: " + process);
+        }
+        return versions;
+    }
+
+    /** Must be invoked under the same write transaction as persistence. */
+    public Template publishNext(String process, int baseVersion, List<Step> steps) {
+        var latest = templateVersions(process, 1).getFirst();
+        if (latest.version() != baseVersion) {
+            throw new Conflict("Template changed; reload the latest version before publishing");
+        }
+        if (latest.steps().equals(steps)) {
+            throw new Conflict("The proposed template has no changes");
+        }
+        if (latest.version() == Integer.MAX_VALUE) {
+            throw new Conflict("No further version is available");
+        }
+        return publish(new Template(process, baseVersion + 1, steps));
+    }
+
     public List<Template> latestTemplates(int limit) {
         var latest = new java.util.TreeMap<String, Template>();
         for (Template current : state.templates().values()) {

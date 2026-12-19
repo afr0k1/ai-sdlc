@@ -17,6 +17,25 @@ class VersionedWorkflowTest {
     private static final Template FEATURE_V1 = new Template("feature", 1, FEATURE);
 
     @Test
+    void publishesOnlyAgainstTheCurrentVersionAndDoesNotSwitchActiveRuns() {
+        var workflow = new VersionedWorkflow(Snapshot.empty());
+        workflow.publish(FEATURE_V1);
+        var original = workflow.start("feature", "Original");
+        var addedUx = List.of(REQUIREMENTS_APPROVAL, PLAN, IMPLEMENT, UX_CHECK, CI, REVIEW);
+        assertThrows(Conflict.class, () -> workflow.publishNext("feature", 1, FEATURE));
+        assertEquals(2, workflow.publishNext("feature", 1, addedUx).version());
+        assertThrows(Conflict.class, () -> workflow.publishNext("feature", 1, FEATURE));
+        assertEquals(List.of(2, 1), workflow.templateVersions("feature", 10).stream().map(Template::version).toList());
+        assertThrows(NotFound.class, () -> workflow.templateVersions("not-published", 10));
+
+        var next = workflow.start("feature", "New");
+        assertEquals(1, workflow.approve(original.id(), 1).version());
+        assertFalse(workflow.show(original.id()).executed().contains(UX_CHECK));
+        assertEquals(2, workflow.approve(next.id(), 1).version());
+        assertTrue(workflow.show(next.id()).executed().contains(UX_CHECK));
+    }
+
+    @Test
     void listsOnlyLatestTemplateVersionsAndBoundsRuns() {
         var workflow = new VersionedWorkflow(Snapshot.empty());
         workflow.publish(FEATURE_V1);

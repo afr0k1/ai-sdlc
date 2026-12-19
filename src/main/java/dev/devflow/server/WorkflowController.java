@@ -56,6 +56,7 @@ class WorkflowController {
     }
 
     record PublishTemplate(String process, int version, List<Step> steps) {}
+    record PublishTemplateVersion(int baseVersion, List<Step> steps) {}
     record StartRun(String process, String request) {}
     record ReviseRun(int revision, String request) {}
     record DecideRun(int revision, DecisionKind decision, String commit) {}
@@ -93,11 +94,38 @@ class WorkflowController {
     @PostMapping("/api/templates")
     ResponseEntity<Template> publish(@RequestBody PublishTemplate body) {
         validateProcess(body.process());
-        if (body.steps() == null || body.steps().stream().anyMatch(java.util.Objects::isNull)) {
-            throw new IllegalArgumentException("Workflow steps are required");
-        }
+        validateTemplateSteps(body.process(), body.steps());
         var template = new Template(body.process(), body.version(), body.steps());
         return ResponseEntity.status(HttpStatus.CREATED).body(store.apply(true, flow -> flow.publish(template)));
+    }
+
+    @GetMapping("/api/templates/{process}/versions")
+    ResponseEntity<List<Template>> templateVersions(@PathVariable("process") String process,
+                                                    @RequestParam(name = "limit", defaultValue = "20") int limit) {
+        validateProcess(process);
+        validateLimit(limit);
+        return noStore(store.apply(false, flow -> flow.templateVersions(process, limit)));
+    }
+
+    @PostMapping("/api/templates/{process}/versions")
+    ResponseEntity<Template> publishTemplateVersion(@PathVariable("process") String process,
+                                                    @RequestBody PublishTemplateVersion body) {
+        validateProcess(process);
+        if (body.baseVersion() < 1) {
+            throw new IllegalArgumentException("Base template version must be positive");
+        }
+        validateTemplateSteps(process, body.steps());
+        return ResponseEntity.status(HttpStatus.CREATED).body(
+                store.apply(true, flow -> flow.publishNext(process, body.baseVersion(), body.steps())));
+    }
+
+    private static void validateTemplateSteps(String process, List<Step> steps) {
+        if (steps == null || steps.stream().anyMatch(java.util.Objects::isNull)) {
+            throw new IllegalArgumentException("Workflow steps are required");
+        }
+        if (EvidenceGate.isPilot(process) && !steps.contains(Step.REQUIREMENTS_APPROVAL)) {
+            throw new IllegalArgumentException("Pilot templates require a requirements approval step");
+        }
     }
 
     @PostMapping("/api/runs")
