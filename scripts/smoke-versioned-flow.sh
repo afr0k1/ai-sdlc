@@ -3,10 +3,10 @@
 set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-jar=${1:-"$repo_dir/target/devflow-0.1.0-SNAPSHOT.jar"}
+jar=${1:-"$repo_dir/build/libs/devflow-0.1.0-SNAPSHOT.jar"}
 if [[ $# -gt 1 || ! -f $jar ]]; then
     printf 'Usage: %s [path-to-packaged-devflow.jar]\n' "$0" >&2
-    printf 'Build with: ./mvnw clean verify\n' >&2
+    printf 'Build with: ./gradlew clean check bootJar\n' >&2
     exit 2
 fi
 

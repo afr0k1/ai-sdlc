@@ -36,11 +36,11 @@ flowchart TD
 
 ## Быстрый запуск
 
-Нужен JDK 21. Maven Wrapper при первом запуске скачает Maven и зависимости. В PowerShell из каталога проекта выполните
+Нужен JDK 21. Gradle Wrapper при первом запуске скачает Gradle, затем сборка загрузит зависимости. В PowerShell из каталога проекта выполните
 
 ```powershell
-.\mvnw.cmd clean verify
-java -jar target/devflow-0.1.0-SNAPSHOT.jar --scope=fullstack
+.\gradlew.bat clean check bootJar
+java -jar build/libs/devflow-0.1.0-SNAPSHOT.jar --scope=fullstack
 ```
 
 Если Java не в PATH, для текущей сессии на машине разработки можно выполнить перед сборкой
@@ -50,7 +50,7 @@ $env:JAVA_HOME = "$HOME\.jdks\temurin-21.0.8"
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 ```
 
-При проблемах с кириллицей в перенаправленном выводе добавьте `"-Dstdout.encoding=UTF-8"` перед `-jar`. Для Linux/macOS используйте `sh mvnw clean verify`.
+При проблемах с кириллицей в перенаправленном выводе добавьте `"-Dstdout.encoding=UTF-8"` перед `-jar`. Для Linux/macOS используйте `./gradlew clean check bootJar`.
 
 | Режим | Что произойдёт |
 |---|---|
@@ -59,7 +59,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 | `--scope=fullstack` или без аргументов | Обе роли получают один контракт. В примере они вызываются последовательно |
 | `--task="..."` | Вместо демонстрации запускается сбор требований с локальной моделью. На выходе черновик и статус NEEDS_INPUT или WAITING_APPROVAL |
 
-В демонстрации заранее заданы согласование и результаты работы ролей. Первая версия не проходит сценарий сброса фильтра, вторая проходит QA и ревью. Итог READY_FOR_REVIEW означает готовность показать результат человеку. **Это симуляция**, фактические тесты самого DevFlow выполняет Maven.
+В демонстрации заранее заданы согласование и результаты работы ролей. Первая версия не проходит сценарий сброса фильтра, вторая проходит QA и ревью. Итог READY_FOR_REVIEW означает готовность показать результат человеку. **Это симуляция**, фактические тесты самого DevFlow запускает задача Gradle `check`.
 
 ### Необязательный запуск с Ollama
 
@@ -68,7 +68,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 ```powershell
 ollama pull qwen2.5:7b
 ollama pull bge-m3
-java -jar target/devflow-0.1.0-SNAPSHOT.jar "--task=Хочу отбирать заказы по статусу"
+java -jar build/libs/devflow-0.1.0-SNAPSHOT.jar "--task=Хочу отбирать заказы по статусу"
 ```
 
 Имена моделей можно переопределить в [настройках](src/main/resources/application.properties). Индекс создаётся в памяти заново на каждый запуск. Запрос и выбранные фрагменты передаются настроенному серверу. Используйте учебные данные. Интеграционный тест подменяет HTTP-ответы Ollama, качество конкретной модели нужно измерять отдельно.
@@ -87,7 +87,7 @@ java -jar target/devflow-0.1.0-SNAPSHOT.jar "--task=Хочу отбирать з
 появляется новая. Команды могут выполняться в отдельных процессах.
 
 ```powershell
-$jar = "target/devflow-0.1.0-SNAPSHOT.jar"
+$jar = "build/libs/devflow-0.1.0-SNAPSHOT.jar"
 $store = "--flow-store=.devflow"
 java -jar $jar $store --flow=publish --template=feature-v1
 java -jar $jar $store --flow=publish --template=hotfix-v1
