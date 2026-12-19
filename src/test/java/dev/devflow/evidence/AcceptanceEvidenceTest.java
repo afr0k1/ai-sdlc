@@ -13,6 +13,21 @@ class AcceptanceEvidenceTest {
     private static final UUID RUN = UUID.fromString("1791576a-7862-4c12-92c7-b761dbf3ee77");
 
     @Test
+    void fixesCriteriaForAPilotCandidateAndRejectsBaseAsCandidate() {
+        String base = "b".repeat(40);
+        var contract = orderFilterPilot(RUN, 2, base, COMMIT, "ASC");
+        assertEquals(COMMIT, contract.commit());
+        assertEquals(base, contract.pilotCandidate().baseCommit());
+        assertEquals("ASC", contract.pilotCandidate().direction());
+        assertEquals(List.of("AC-1", "AC-2", "AC-3"),
+                contract.criteria().stream().map(Criterion::id).toList());
+        assertTrue(contract.criteria().getLast().tests().contains("OrderFilterSortingTest#sortsFilteredOrdersById()"));
+        assertThrows(IllegalArgumentException.class, () -> orderFilterPilot(RUN, 2, base, base, "ASC"));
+        assertThrows(IllegalArgumentException.class, () -> new Contract(RUN, 2, COMMIT,
+                List.of(new Criterion("AC-1", List.of("AnyTest#test"))), contract.pilotCandidate()));
+    }
+
+    @Test
     void passesOnlyTheCriteriaWhoseRequiredTestsPassed() {
         var contract = new Contract(RUN, 2, COMMIT, List.of(
                 new Criterion("AC-1", List.of("Queue#passed")),

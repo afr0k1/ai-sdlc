@@ -64,3 +64,10 @@ jobs:
           DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
           DEVFLOW_CI_TOKEN: local-integration-ci-evidence-token-only
       - run: bash scripts/smoke-pilot-proposal.sh
+        env:
+          DEVFLOW_VERIFY_CANDIDATE_SERVER: 'true'
+          DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
+          DEVFLOW_DB_USER: devflow_ci
+          DEVFLOW_DB_PASSWORD: local-ci-password
+          DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
+          DEVFLOW_CI_TOKEN: local-integration-ci-evidence-token-only

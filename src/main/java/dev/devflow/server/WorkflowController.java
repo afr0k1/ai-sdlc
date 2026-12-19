@@ -56,6 +56,7 @@ class WorkflowController {
     record ReviseRun(int revision, String request) {}
     record DecideRun(int revision, DecisionKind decision, String commit) {}
     record BindEvidence(int revision, String commit, List<Criterion> criteria) {}
+    record BindPilotCandidate(int revision, String baseCommit, String candidateCommit, String direction) {}
     record SubmitEvidence(UUID runId, int revision, String commit, String junitXml) {}
 
     @GetMapping("/health")
@@ -76,6 +77,9 @@ class WorkflowController {
     @PostMapping("/api/runs")
     ResponseEntity<Run> start(@RequestBody StartRun body) {
         validateProcess(body.process());
+        if (EvidenceGate.isPilot(body.process()) && !authentication.requiresEvidenceForNewRuns()) {
+            throw new Conflict("Pilot process requires a separate CI token");
+        }
         String request = validateRequest(body.request());
         Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection, flow.start(body.process(), request, authentication.requiresEvidenceForNewRuns())));
         return ResponseEntity.created(URI.create("/api/runs/" + run.id())).body(run);
@@ -119,6 +123,11 @@ class WorkflowController {
     @PostMapping("/api/runs/{id}/evidence-contract")
     Entry bindEvidence(@PathVariable("id") UUID id, @RequestBody BindEvidence body) {
         return evidence.bind(new Contract(id, body.revision(), body.commit(), body.criteria()));
+    }
+
+    @PostMapping("/api/runs/{id}/pilot-candidate")
+    Entry bindPilotCandidate(@PathVariable("id") UUID id, @RequestBody BindPilotCandidate body) {
+        return evidence.bindPilot(id, body.revision(), body.baseCommit(), body.candidateCommit(), body.direction());
     }
 
     @GetMapping("/api/runs/{id}/evidence")

@@ -20,6 +20,7 @@ import dev.devflow.process.VersionedWorkflow.Status;
 @Service
 @Profile("server")
 class EvidenceGate {
+    static final String PILOT_PROCESS = "pilot-order-filter";
     private static final String CI_ORIGIN = "CI_TOKEN";
     private final PostgresWorkflowStore workflows;
     private final PostgresEvidenceStore evidence;
@@ -31,9 +32,29 @@ class EvidenceGate {
 
     Entry bind(Contract contract) {
         return workflows.withWorkflow(true, (workflow, connection) -> {
-            requireActiveReview(workflow.show(contract.runId()), contract.revision());
+            Run run = workflow.show(contract.runId());
+            requireActiveReview(run, contract.revision());
+            if (isPilot(run.process())) {
+                throw new Conflict("Pilot runs require the fixed candidate contract");
+            }
             return evidence.bind(connection, contract);
         });
+    }
+
+    Entry bindPilot(UUID id, int revision, String base, String candidate, String direction) {
+        Contract contract = AcceptanceEvidence.orderFilterPilot(id, revision, base, candidate, direction);
+        return workflows.withWorkflow(true, (workflow, connection) -> {
+            Run run = workflow.show(id);
+            requireActiveReview(run, revision);
+            if (!isPilot(run.process()) || !java.util.Objects.equals(run.requirementsApprovedRevision(), revision)) {
+                throw new Conflict("Pilot candidate requires approved requirements in a pilot run");
+            }
+            return evidence.bind(connection, contract);
+        });
+    }
+
+    static boolean isPilot(String process) {
+        return process.equals(PILOT_PROCESS) || process.startsWith(PILOT_PROCESS + "-");
     }
 
     java.util.Optional<Entry> view(UUID id) {
@@ -66,6 +87,9 @@ class EvidenceGate {
         }
         Entry entry = bound(connection, run.id(), run.revision());
         requireCommit(entry.contract(), commit);
+        if (isPilot(run.process()) && entry.contract().pilotCandidate() == null) {
+            throw new Conflict("Pilot review requires the fixed candidate contract");
+        }
         if (entry.report() == null || !entry.report().passed() || !CI_ORIGIN.equals(entry.report().origin())
                 || !entry.report().commit().equals(entry.contract().commit())) {
             throw new Conflict("Passing CI evidence is required for this revision and commit");
