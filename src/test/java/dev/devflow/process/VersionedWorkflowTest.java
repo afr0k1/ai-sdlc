@@ -6,6 +6,9 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.devflow.DeliveryWorkflow.Criterion;
+import dev.devflow.DeliveryWorkflow.Spec;
+
 import static dev.devflow.process.VersionedWorkflow.*;
 import static dev.devflow.process.VersionedWorkflow.Status.*;
 import static dev.devflow.process.VersionedWorkflow.Step.*;
@@ -94,6 +97,91 @@ class VersionedWorkflowTest {
         assertEquals(SIMULATION_COMPLETE, completed.status());
         assertEquals(2, completed.reviewApprovedRevision());
         assertThrows(IllegalArgumentException.class, () -> workflow.revise(run.id(), 2, "Third"));
+    }
+
+    @Test
+    void optsIntoDraftsOnlyWithAnApprovalStepWithoutChangingLegacyRuns() {
+        var workflow = new VersionedWorkflow(Snapshot.empty());
+        workflow.publish(new Template("hotfix", 1, HOTFIX));
+        assertThrows(Conflict.class, () -> workflow.start("hotfix", "Require analysis", false, true));
+        assertTrue(workflow.runs(100).isEmpty());
+
+        var legacy = workflow.start("hotfix", "Legacy");
+        assertFalse(legacy.requirementsDraftRequired());
+        assertEquals(WAITING_REVIEW, legacy.status());
+
+        workflow.publish(new Template("hotfix", 2, FEATURE));
+        var flagged = workflow.start("hotfix", "Opted in", false, true);
+        assertTrue(flagged.requirementsDraftRequired());
+        assertEquals(WAITING_REQUIREMENTS, flagged.status());
+
+        var ordinaryFeature = workflow.start("hotfix", "Gate only");
+        assertThrows(Conflict.class, () -> workflow.saveRequirementsDraft(ordinaryFeature.id(), 1, readySpec()));
+        assertEquals(WAITING_REVIEW, workflow.approve(ordinaryFeature.id(), 1).status());
+    }
+
+    @Test
+    void blocksRequirementsApprovalUntilTheDraftExistsAndHasNoOpenQuestions() {
+        var workflow = new VersionedWorkflow(Snapshot.empty());
+        workflow.publish(FEATURE_V1);
+        var run = workflow.start("feature", "Filter orders", true, true);
+        var when = java.time.Instant.parse("2026-12-19T13:00:00Z");
+        assertTrue(workflow.requirementsDraft(run.id()).isEmpty());
+        assertThrows(Conflict.class, () -> workflow.decide(run.id(), 1, DecisionKind.APPROVE_REQUIREMENTS, "tester", when));
+        assertTrue(workflow.decisions(run.id()).isEmpty());
+
+        var uncertain = new Spec("Filter orders", readySpec().criteria(), List.of("Include cancelled orders?"));
+        var draft = workflow.saveRequirementsDraft(run.id(), 1, uncertain);
+        assertEquals(uncertain, draft.spec());
+        assertThrows(Conflict.class, () -> workflow.approve(run.id(), 1));
+
+        var next = workflow.revise(run.id(), 1, "Exclude cancelled orders");
+        assertTrue(next.requirementsDraftRequired());
+        assertTrue(next.evidenceRequired());
+        assertTrue(workflow.requirementsDraft(run.id()).isEmpty());
+        assertThrows(Conflict.class, () -> workflow.saveRequirementsDraft(run.id(), 1, readySpec()));
+        assertThrows(Conflict.class, () -> workflow.approve(run.id(), 2));
+
+        workflow.saveRequirementsDraft(run.id(), 2, readySpec());
+        var approved = workflow.decide(run.id(), 2, DecisionKind.APPROVE_REQUIREMENTS, "tester", when);
+        assertEquals(WAITING_REVIEW, approved.status());
+        assertTrue(approved.requirementsDraftRequired());
+        assertEquals(readySpec(), workflow.requirementsDraft(run.id()).orElseThrow().spec());
+        assertThrows(Conflict.class, () -> workflow.saveRequirementsDraft(run.id(), 2, readySpec()));
+        assertThrows(Conflict.class, () -> workflow.review(run.id(), 2));
+        var complete = workflow.decide(run.id(), 2, DecisionKind.APPROVE_REVIEW, "tester", when, "a".repeat(40));
+        assertEquals(SIMULATION_COMPLETE, complete.status());
+        assertTrue(complete.requirementsDraftRequired());
+    }
+
+    @Test
+    void immutableDraftSupportsExactRetryAndDoesNotCarryOverAfterApprovalAndRevision() {
+        var workflow = new VersionedWorkflow(Snapshot.empty());
+        workflow.publish(FEATURE_V1);
+        var first = workflow.start("feature", "First run", false, true);
+        var second = workflow.start("feature", "Second run", false, true);
+        var initiallyEditable = new ArrayList<>(readySpec().criteria());
+        var spec = new Spec("Filter orders", initiallyEditable, List.of());
+        var draft = workflow.saveRequirementsDraft(first.id(), 1, spec);
+        initiallyEditable.clear();
+
+        assertEquals(1, draft.spec().criteria().size());
+        assertSame(draft, workflow.saveRequirementsDraft(first.id(), 1, readySpec()));
+        assertThrows(Conflict.class, () -> workflow.saveRequirementsDraft(first.id(), 1,
+                new Spec("Changed", readySpec().criteria(), List.of())));
+        assertTrue(workflow.requirementsDraft(second.id()).isEmpty());
+
+        workflow.approve(first.id(), 1);
+        var revised = workflow.revise(first.id(), 1, "Changed revision");
+        assertTrue(revised.requirementsDraftRequired());
+        assertNull(revised.requirementsApprovedRevision());
+        assertTrue(workflow.requirementsDraft(first.id()).isEmpty());
+        assertThrows(Conflict.class, () -> workflow.approve(first.id(), 2));
+    }
+
+    private static Spec readySpec() {
+        return new Spec("Filter orders", List.of(new Criterion("AC-1", "Return only the current customer's orders",
+                List.of("request"))), List.of());
     }
 
     @Test

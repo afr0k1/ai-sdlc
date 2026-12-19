@@ -5,7 +5,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+
+import dev.devflow.DeliveryWorkflow.Spec;
 
 public final class VersionedWorkflow {
     public enum Step {
@@ -40,17 +43,33 @@ public final class VersionedWorkflow {
 
     public record Run(UUID id, String process, int version, int revision, String request,
                       Status status, List<Step> executed, Integer requirementsApprovedRevision,
-                      Integer reviewApprovedRevision, Boolean evidenceRequired) {
+                      Integer reviewApprovedRevision, Boolean evidenceRequired, Boolean requirementsDraftRequired) {
         public Run {
             executed = List.copyOf(executed);
             evidenceRequired = Boolean.TRUE.equals(evidenceRequired);
+            requirementsDraftRequired = Boolean.TRUE.equals(requirementsDraftRequired);
+        }
+
+        public Run(UUID id, String process, int version, int revision, String request,
+                   Status status, List<Step> executed, Integer requirementsApprovedRevision,
+                   Integer reviewApprovedRevision, Boolean evidenceRequired) {
+            this(id, process, version, revision, request, status, executed,
+                    requirementsApprovedRevision, reviewApprovedRevision, evidenceRequired, false);
         }
 
         public Run(UUID id, String process, int version, int revision, String request,
                    Status status, List<Step> executed, Integer requirementsApprovedRevision,
                    Integer reviewApprovedRevision) {
             this(id, process, version, revision, request, status, executed,
-                    requirementsApprovedRevision, reviewApprovedRevision, false);
+                    requirementsApprovedRevision, reviewApprovedRevision, false, false);
+        }
+    }
+
+    public record RequirementDraft(UUID runId, int revision, Spec spec) {
+        public RequirementDraft {
+            if (runId == null || revision < 1 || spec == null) {
+                throw new IllegalArgumentException("Expected a run, a positive revision, and a requirements spec");
+            }
         }
     }
 
@@ -66,15 +85,21 @@ public final class VersionedWorkflow {
         public NotFound(String message) { super(message); }
     }
 
-    public record Snapshot(Map<String, Template> templates, Map<UUID, Run> runs, List<Decision> decisions) {
+    public record Snapshot(Map<String, Template> templates, Map<UUID, Run> runs, List<Decision> decisions,
+                           Map<String, RequirementDraft> requirementsDrafts) {
         public Snapshot {
             templates = new HashMap<>(templates);
             runs = new HashMap<>(runs);
             decisions = decisions == null ? new ArrayList<>() : new ArrayList<>(decisions);
+            requirementsDrafts = requirementsDrafts == null ? new HashMap<>() : new HashMap<>(requirementsDrafts);
+        }
+
+        public Snapshot(Map<String, Template> templates, Map<UUID, Run> runs, List<Decision> decisions) {
+            this(templates, runs, decisions, Map.of());
         }
 
         public Snapshot(Map<String, Template> templates, Map<UUID, Run> runs) {
-            this(templates, runs, List.of());
+            this(templates, runs, List.of(), Map.of());
         }
 
         public static Snapshot empty() {
@@ -111,11 +136,18 @@ public final class VersionedWorkflow {
     }
 
     public Run start(String process, String request, boolean evidenceRequired) {
+        return start(process, request, evidenceRequired, false);
+    }
+
+    public Run start(String process, String request, boolean evidenceRequired, boolean requirementsDraftRequired) {
         var template = state.templates().values().stream().filter(p -> p.process().equals(process))
                 .max(java.util.Comparator.comparingInt(Template::version))
                 .orElseThrow(() -> new NotFound("No published process: " + process));
+        if (requirementsDraftRequired && !template.steps().contains(Step.REQUIREMENTS_APPROVAL)) {
+            throw new Conflict("A requirements-draft run requires a requirements approval step");
+        }
         var run = new Run(UUID.randomUUID(), process, template.version(), 1, nonBlank(request),
-                Status.WAITING_REQUIREMENTS, List.of(), null, null, evidenceRequired);
+                Status.WAITING_REQUIREMENTS, List.of(), null, null, evidenceRequired, requirementsDraftRequired);
         return save(advance(run));
     }
 
@@ -134,7 +166,31 @@ public final class VersionedWorkflow {
             throw new Conflict("A completed run cannot be revised");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision() + 1,
-                nonBlank(request), Status.WAITING_REQUIREMENTS, List.of(), null, null, run.evidenceRequired())));
+                nonBlank(request), Status.WAITING_REQUIREMENTS, List.of(), null, null,
+                run.evidenceRequired(), run.requirementsDraftRequired())));
+    }
+
+    /** Returns the current revision's draft only, even when prior revisions had drafts. */
+    public Optional<RequirementDraft> requirementsDraft(UUID id) {
+        return Optional.ofNullable(currentDraft(show(id)));
+    }
+
+    public RequirementDraft saveRequirementsDraft(UUID id, int expectedRevision, Spec spec) {
+        var run = show(id);
+        requireRevision(run, expectedRevision);
+        if (!run.requirementsDraftRequired() || run.status() != Status.WAITING_REQUIREMENTS) {
+            throw new Conflict("Run is not accepting a requirements draft");
+        }
+        var proposed = new RequirementDraft(id, run.revision(), spec);
+        var existing = currentDraft(run);
+        if (existing != null) {
+            if (existing.equals(proposed)) {
+                return existing;
+            }
+            throw new Conflict("Requirements draft is already saved; create a new revision to change it");
+        }
+        state.requirementsDrafts().put(requirementsKey(id, run.revision()), proposed);
+        return proposed;
     }
 
     public Run approve(UUID id, int expectedRevision) {
@@ -143,8 +199,18 @@ public final class VersionedWorkflow {
         if (run.status() != Status.WAITING_REQUIREMENTS) {
             throw new Conflict("Run is not waiting for requirements approval");
         }
+        if (run.requirementsDraftRequired()) {
+            var draft = currentDraft(run);
+            if (draft == null) {
+                throw new Conflict("Save a requirements draft for the current revision before approving it");
+            }
+            if (draft.spec().criteria().isEmpty() || !draft.spec().questions().isEmpty()) {
+                throw new Conflict("Approval requires acceptance criteria and no open requirements questions");
+            }
+        }
         return save(advance(new Run(id, run.process(), run.version(), run.revision(), run.request(),
-                run.status(), run.executed(), run.revision(), null, run.evidenceRequired())));
+                run.status(), run.executed(), run.revision(), null, run.evidenceRequired(),
+                run.requirementsDraftRequired())));
     }
 
     public Run review(UUID id, int expectedRevision) {
@@ -161,7 +227,8 @@ public final class VersionedWorkflow {
             throw new Conflict("Review requires the verified commit");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision(), run.request(),
-                run.status(), run.executed(), run.requirementsApprovedRevision(), run.revision(), run.evidenceRequired())));
+                run.status(), run.executed(), run.requirementsApprovedRevision(), run.revision(), run.evidenceRequired(),
+                run.requirementsDraftRequired())));
     }
 
     public Run decide(UUID id, int expectedRevision, DecisionKind decision, String operator, Instant at) {
@@ -249,7 +316,20 @@ public final class VersionedWorkflow {
             executed.add(step);
         }
         return new Run(run.id(), run.process(), run.version(), run.revision(), run.request(), status,
-                executed, run.requirementsApprovedRevision(), run.reviewApprovedRevision(), run.evidenceRequired());
+                executed, run.requirementsApprovedRevision(), run.reviewApprovedRevision(), run.evidenceRequired(),
+                run.requirementsDraftRequired());
+    }
+
+    private RequirementDraft currentDraft(Run run) {
+        var draft = state.requirementsDrafts().get(requirementsKey(run.id(), run.revision()));
+        if (draft != null && (!run.id().equals(draft.runId()) || run.revision() != draft.revision())) {
+            throw new IllegalStateException("Stored requirements draft does not match the run revision");
+        }
+        return draft;
+    }
+
+    private static String requirementsKey(UUID id, int revision) {
+        return id + ":" + revision;
     }
 
     private Run save(Run run) {

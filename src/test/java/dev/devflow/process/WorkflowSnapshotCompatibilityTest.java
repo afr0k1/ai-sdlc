@@ -7,6 +7,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import dev.devflow.DeliveryWorkflow.Criterion;
+import dev.devflow.DeliveryWorkflow.Spec;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowSnapshotCompatibilityTest {
@@ -49,6 +52,9 @@ class WorkflowSnapshotCompatibilityTest {
 
         var workflow = new VersionedWorkflow(old);
         assertFalse(workflow.show(RUN_ID).evidenceRequired());
+        assertFalse(workflow.show(RUN_ID).requirementsDraftRequired());
+        assertTrue(workflow.requirementsDraft(RUN_ID).isEmpty());
+        assertTrue(old.requirementsDrafts().isEmpty());
         var decision = workflow.decisions(RUN_ID).getFirst();
         assertNull(decision.commit());
         assertEquals(Instant.parse("2026-12-19T12:00:00Z"), decision.at());
@@ -69,4 +75,30 @@ class WorkflowSnapshotCompatibilityTest {
         var restored = json.readValue(json.writeValueAsString(snapshot), VersionedWorkflow.Snapshot.class);
         assertTrue(restored.runs().get(run.id()).evidenceRequired());
     }
+    @Test
+    void restoresDraftsAndRequiresTheCurrentRevisionAfterReload() {
+        var snapshot = VersionedWorkflow.Snapshot.empty();
+        var workflow = new VersionedWorkflow(snapshot);
+        workflow.publish(new VersionedWorkflow.Template("feature", 1, List.of(
+                VersionedWorkflow.Step.REQUIREMENTS_APPROVAL, VersionedWorkflow.Step.PLAN,
+                VersionedWorkflow.Step.IMPLEMENT, VersionedWorkflow.Step.CI, VersionedWorkflow.Step.REVIEW)));
+        var run = workflow.start("feature", "Фильтр заказов", false, true);
+        var unresolved = new Spec("Фильтр заказов", List.of(), List.of("Какие статусы входят в фильтр?"));
+        workflow.saveRequirementsDraft(run.id(), 1, unresolved);
+        workflow.revise(run.id(), 1, "Только оплаченные заказы");
+        var ready = new Spec("Фильтр заказов",
+                List.of(new Criterion("AC-1", "Отображаются только оплаченные заказы", List.of("request"))),
+                List.of());
+        var draft = workflow.saveRequirementsDraft(run.id(), 2, ready);
+
+        var restored = json.readValue(json.writeValueAsString(snapshot), VersionedWorkflow.Snapshot.class);
+        var resumed = new VersionedWorkflow(restored);
+        assertTrue(resumed.show(run.id()).requirementsDraftRequired());
+        assertEquals(draft, resumed.requirementsDraft(run.id()).orElseThrow());
+        assertEquals(2, restored.requirementsDrafts().size());
+        assertTrue(restored.requirementsDrafts().values().stream().anyMatch(old -> old.spec().equals(unresolved)));
+        assertThrows(VersionedWorkflow.Conflict.class, () -> resumed.approve(run.id(), 1));
+        assertEquals(VersionedWorkflow.Status.WAITING_REVIEW, resumed.approve(run.id(), 2).status());
+    }
+
 }

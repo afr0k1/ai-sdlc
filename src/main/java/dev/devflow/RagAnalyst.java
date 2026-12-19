@@ -19,8 +19,10 @@ import dev.devflow.DeliveryWorkflow.Criterion;
 import dev.devflow.DeliveryWorkflow.Spec;
 
 /** Read-only pilot on a closed set of sample product notes. */
-final class RagAnalyst implements DeliveryWorkflow.Analyst {
+public final class RagAnalyst implements DeliveryWorkflow.Analyst {
     private static final String REQUEST_SOURCE = "request";
+    private static final int MAX_ITEMS = 30;
+    private static final int MAX_TEXT = 2_000;
 
     record DraftCriterion(String text, List<String> sourceIds) {}
     record Draft(String goal, List<DraftCriterion> criteria, List<String> questions) {}
@@ -29,7 +31,7 @@ final class RagAnalyst implements DeliveryWorkflow.Analyst {
     private final SimpleVectorStore index;
     private final Consumer<String> log;
 
-    RagAnalyst(ChatModel model, EmbeddingModel embeddings, Consumer<String> log) {
+    public RagAnalyst(ChatModel model, EmbeddingModel embeddings, Consumer<String> log) {
         this.client = ChatClient.create(model);
         this.index = SimpleVectorStore.builder(embeddings).build();
         this.log = log;
@@ -43,7 +45,9 @@ final class RagAnalyst implements DeliveryWorkflow.Analyst {
 
     @Override
     public Spec collect(String task) {
-        if (task == null || task.isBlank()) throw new IllegalArgumentException("Empty task");
+        if (task == null || task.isBlank() || task.length() > 16_000) {
+            throw new IllegalArgumentException("Expected a bounded non-empty task");
+        }
         var docs = index.similaritySearch(SearchRequest.builder().query(task).topK(2).build());
         var context = docs.stream().map(d -> "[" + d.getId() + "] " + d.getText())
                 .collect(Collectors.joining("\n"));
@@ -66,17 +70,27 @@ final class RagAnalyst implements DeliveryWorkflow.Analyst {
                 .user("Запрос\n" + task + "\nФрагменты проекта\n" + context)
                 .call().entity(Draft.class);
         Objects.requireNonNull(draft, "No specification returned");
+        if (draft.goal() == null || draft.goal().isBlank() || draft.goal().length() > MAX_TEXT
+                || (draft.criteria() != null && draft.criteria().size() > MAX_ITEMS)
+                || (draft.questions() != null && draft.questions().size() > MAX_ITEMS)) {
+            throw new IllegalArgumentException("Invalid requirements draft from local analyst");
+        }
 
         var questions = new LinkedHashSet<String>();
         if (draft.questions() != null) {
-            draft.questions().stream().filter(q -> q != null && !q.isBlank()).forEach(questions::add);
+            for (String question : draft.questions()) {
+                if (question == null || question.isBlank() || question.length() > MAX_TEXT) {
+                    throw new IllegalArgumentException("Invalid clarification from local analyst");
+                }
+                questions.add(question);
+            }
         }
         var criteria = new ArrayList<Criterion>();
         if (draft.criteria() != null) {
             for (int i = 0; i < draft.criteria().size(); i++) {
                 var proposed = draft.criteria().get(i);
-                if (proposed == null || proposed.text() == null || proposed.text().isBlank()
-                        || proposed.sourceIds() == null || proposed.sourceIds().isEmpty()
+                if (proposed == null || proposed.text() == null || proposed.text().isBlank() || proposed.text().length() > MAX_TEXT
+                        || proposed.sourceIds() == null || proposed.sourceIds().isEmpty() || proposed.sourceIds().size() > 3
                         || !proposed.sourceIds().stream().allMatch(allowedSources::contains)) {
                     questions.add("Уточните критерий №" + (i + 1)
                             + ": нет подтверждения в запросе или найденных документах.");
