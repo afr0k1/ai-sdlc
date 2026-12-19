@@ -31,7 +31,14 @@
   };
   const processNames = { feature: "Feature", hotfix: "Hotfix" };
   const label = (labels, key, fallback) => Object.hasOwn(labels, key) ? labels[key] : fallback;
-  const processLabel = (name) => label(processNames, name, name);
+  const pilotScopes = {
+    "pilot-order-filter": ["BACKEND", "Backend"],
+    "pilot-order-view": ["FRONTEND", "Frontend"],
+    "pilot-order-stack": ["FULLSTACK", "Fullstack"],
+  };
+  const pilotScope = (name) => Object.entries(pilotScopes).find(([prefix]) =>
+    name === prefix || name?.startsWith(prefix + "-"))?.[1];
+  const processLabel = (name) => pilotScope(name)?.[1] ?? label(processNames, name, name);
   const stepOrder = ["REQUIREMENTS_APPROVAL", "PLAN", "IMPLEMENT", "UX_CHECK", "CI", "REVIEW"];
   const processKey = /^[a-z][a-z0-9-]{0,63}$/;
   const builtins = [
@@ -433,8 +440,8 @@
     if (!detail.run.evidenceRequired) return true;
     const contract = detail.evidence?.contract;
     const report = detail.evidence?.report;
-    const pilot = detail.run.process === "pilot-order-filter" || detail.run.process?.startsWith("pilot-order-filter-");
-    if (pilot && !contract?.pilotCandidate) return false;
+    const scope = pilotScope(detail.run.process)?.[0];
+    if (scope && (!contract?.pilotCandidate || (contract.pilotCandidate.scope ?? "BACKEND") !== scope)) return false;
     return Boolean(report?.passed === true && report.origin === "CI_TOKEN" && sha.test(contract?.commit ?? "")
       && report.commit === contract.commit);
   }

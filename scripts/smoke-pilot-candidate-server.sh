@@ -227,3 +227,64 @@ request 401 ci POST "$path/draft-pr" "$publish_body" >/dev/null
 request 503 operator POST "$path/draft-pr" "$publish_body" >/dev/null
 
 printf 'Pilot candidate server smoke passed: immutable binding, three trusted tests, exact candidate approval and durable metadata.\n'
+
+# Backend and frontend reports below were produced by independent runners on the same candidate.
+frontend_report="$artifacts/frontend/frontend-junit.xml"
+[[ -s $frontend_report && $(cat "$artifacts/frontend/commit.txt") == "$candidate" ]]
+
+for route in view stack; do
+    process="pilot-order-$route-smoke-$(date +%s)-$BASHPID-$RANDOM"
+    scope=FRONTEND
+    count=3
+    direction=null
+    if [[ $route == stack ]]; then
+        scope=FULLSTACK
+        count=6
+        direction='"ASC"'
+    fi
+    template=$(jq -cn --arg process "$process" \
+        '{process:$process,version:1,steps:["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}')
+    request 201 operator POST /api/templates "$template" >/dev/null
+    run=$(request 201 operator POST /api/runs "$(jq -cn --arg process "$process" \
+        '{process:$process,request:"Apply the selected order fixture checks"}')")
+    run_id=$(jq -er .id <<<"$run")
+    path="/api/runs/$run_id"
+    binding=$(candidate_body "$candidate" | jq --argjson direction "$direction" '.direction = $direction')
+    request 409 operator POST "$path/pilot-candidate" "$binding" >/dev/null
+    request 200 operator POST "$path/decisions" '{"revision":1,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
+    wait_for_job "$run_id" 1
+    request 409 operator POST "$path/evidence-contract" "$different_contract" >/dev/null
+    registered=$(request 200 operator POST "$path/pilot-candidate" "$binding")
+    assert_json "$registered" '.contract.pilotCandidate.scope == $scope and (.contract.criteria | length == $count)' \
+        --arg scope "$scope" --argjson count "$count"
+
+    jq -cn --arg runId "$run_id" --arg commit "$candidate" --rawfile frontendJunitXml "$frontend_report" \
+        '{runId:$runId,revision:1,commit:$commit,frontendCommit:$commit,frontendJunitXml:$frontendJunitXml}' >"$work/scoped.json"
+    if [[ $route == stack ]]; then
+        request 400 ci POST /api/ci/evidence "@$work/scoped.json" >/dev/null
+        make_submission "$candidate"
+        request 400 ci POST /api/ci/evidence "@$work/submission.json" >/dev/null
+        jq --rawfile be "$report" '.junitXml = $be' "$work/scoped.json" >"$work/fullstack.json"
+        mv "$work/fullstack.json" "$work/scoped.json"
+    fi
+    jq --arg sha "$base_sha" '.frontendCommit = $sha' "$work/scoped.json" >"$work/wrong.json"
+    request 409 ci POST /api/ci/evidence "@$work/wrong.json" >/dev/null
+    jq '.revision = 2' "$work/scoped.json" >"$work/wrong.json"
+    request 409 ci POST /api/ci/evidence "@$work/wrong.json" >/dev/null
+    jq --rawfile be "$report" '.frontendJunitXml = $be' "$work/scoped.json" >"$work/wrong.json"
+    request 400 ci POST /api/ci/evidence "@$work/wrong.json" >/dev/null
+    request 409 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
+    evidence=$(request 200 ci POST /api/ci/evidence "@$work/scoped.json")
+    assert_json "$evidence" '.report.passed == true and .report.commit == $sha and
+        (.report.criteria | length == $count and all(.passed))' --arg sha "$candidate" --argjson count "$count"
+    request 200 ci POST /api/ci/evidence "@$work/scoped.json" >/dev/null
+    request 200 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
+    request 409 operator GET "$path/draft-pr" >/dev/null
+done
+
+stop_server
+start_server
+stored=$(request 200 operator GET "$path/evidence")
+assert_json "$stored" '.contract.pilotCandidate.scope == "FULLSTACK" and .report.passed == true and
+    (.report.criteria | length == 6 and all(.passed))'
+printf 'Scoped pilot smoke passed: real Java and Node reports, exact candidate SHA, and fail-closed review.\n'

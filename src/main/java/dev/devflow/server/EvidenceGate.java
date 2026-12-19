@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import dev.devflow.evidence.AcceptanceEvidence;
 import dev.devflow.evidence.AcceptanceEvidence.Contract;
 import dev.devflow.evidence.AcceptanceEvidence.Report;
+import dev.devflow.evidence.PilotEvidence;
+import dev.devflow.evidence.PilotEvidence.Scope;
 import dev.devflow.evidence.PostgresEvidenceStore;
 import dev.devflow.evidence.PostgresEvidenceStore.Entry;
 import dev.devflow.process.PostgresWorkflowStore;
@@ -20,7 +22,6 @@ import dev.devflow.process.VersionedWorkflow.Status;
 @Service
 @Profile("server")
 class EvidenceGate {
-    static final String PILOT_PROCESS = "pilot-order-filter";
     private static final String CI_ORIGIN = "CI_TOKEN";
     private final PostgresWorkflowStore workflows;
     private final PostgresEvidenceStore evidence;
@@ -42,19 +43,23 @@ class EvidenceGate {
     }
 
     Entry bindPilot(UUID id, int revision, String base, String candidate, String direction) {
-        Contract contract = AcceptanceEvidence.orderFilterPilot(id, revision, base, candidate, direction);
         return workflows.withWorkflow(true, (workflow, connection) -> {
             Run run = workflow.show(id);
             requireActiveReview(run, revision);
-            if (!isPilot(run.process()) || !java.util.Objects.equals(run.requirementsApprovedRevision(), revision)) {
+            Scope scope = pilotScope(run.process());
+            if (scope == null || !java.util.Objects.equals(run.requirementsApprovedRevision(), revision)) {
                 throw new Conflict("Pilot candidate requires approved requirements in a pilot run");
             }
-            return evidence.bind(connection, contract);
+            return evidence.bind(connection, AcceptanceEvidence.pilot(id, revision, base, candidate, direction, scope));
         });
     }
 
     static boolean isPilot(String process) {
-        return process.equals(PILOT_PROCESS) || process.startsWith(PILOT_PROCESS + "-");
+        return pilotScope(process) != null;
+    }
+
+    static Scope pilotScope(String process) {
+        return PilotEvidence.scopeForProcess(process).orElse(null);
     }
 
     java.util.Optional<Entry> view(UUID id) {
@@ -62,7 +67,7 @@ class EvidenceGate {
                 evidence.find(connection, id, workflow.show(id).revision()));
     }
 
-    Entry submit(UUID id, int revision, String commit, String xml) {
+    Entry submit(UUID id, int revision, String commit, String xml, String frontendCommit, String frontendXml) {
         if (id == null || revision < 1) {
             throw new IllegalArgumentException("Run ID and positive revision are required");
         }
@@ -72,7 +77,18 @@ class EvidenceGate {
         });
         requireCommit(contract, commit);
         // Parse bounded untrusted XML without holding a database write lock.
-        var evaluated = AcceptanceEvidence.evaluate(contract, commit, xml);
+        var candidate = contract.pilotCandidate();
+        if (candidate == null && (frontendCommit != null || frontendXml != null)) {
+            throw new IllegalArgumentException("Frontend evidence requires a scoped pilot");
+        }
+        if (frontendCommit != null) {
+            requireCommit(contract, frontendCommit);
+        }
+        var evaluated = candidate == null ? AcceptanceEvidence.evaluate(contract, commit, xml)
+                : PilotEvidence.evaluate(contract, candidate.scope(),
+                        xml == null ? null : new PilotEvidence.LaneInput(commit, xml),
+                        frontendCommit == null && frontendXml == null ? null
+                                : new PilotEvidence.LaneInput(frontendCommit, frontendXml));
         var report = new Report(evaluated.runId(), evaluated.revision(), evaluated.commit(), evaluated.passed(),
                 CI_ORIGIN, evaluated.criteria());
         return workflows.withWorkflow(true, (workflow, connection) -> {
@@ -90,7 +106,9 @@ class EvidenceGate {
         }
         Entry entry = bound(connection, run.id(), run.revision());
         requireCommit(entry.contract(), commit);
-        if (isPilot(run.process()) && entry.contract().pilotCandidate() == null) {
+        Scope scope = pilotScope(run.process());
+        if (scope != null && (entry.contract().pilotCandidate() == null
+                || entry.contract().pilotCandidate().scope() != scope)) {
             throw new Conflict("Pilot review requires the fixed candidate contract");
         }
         if (entry.report() == null || !entry.report().passed() || !CI_ORIGIN.equals(entry.report().origin())

@@ -29,16 +29,14 @@ public final class AcceptanceEvidence {
         }
     }
 
-    private static final List<Criterion> ORDER_FILTER_CRITERIA = List.of(
-            new Criterion("AC-1", List.of("OrderFilterTest#filtersByOwnerAndStatus()")),
-            new Criterion("AC-2", List.of("OrderFilterTest#clearingStatusStillLimitsToOwner()")),
-            new Criterion("AC-3", List.of("OrderFilterSortingTest#sortsFilteredOrdersById()")));
-
-    public record PilotCandidate(String baseCommit, String direction) {
+    public record PilotCandidate(String baseCommit, String direction, PilotEvidence.Scope scope) {
         public PilotCandidate {
             baseCommit = normalizeCommit(baseCommit);
-            if (!"ASC".equals(direction) && !"DESC".equals(direction)) {
-                throw new IllegalArgumentException("Expected a typed pilot direction");
+            // Old JSON snapshots did not carry a scope: they were backend-only.
+            scope = scope == null ? PilotEvidence.Scope.BACKEND : scope;
+            if (scope == PilotEvidence.Scope.FRONTEND ? direction != null
+                    : !"ASC".equals(direction) && !"DESC".equals(direction)) {
+                throw new IllegalArgumentException("Expected a typed direction only for a backend change");
             }
         }
     }
@@ -61,7 +59,7 @@ public final class AcceptanceEvidence {
                 }
             }
             criteria = List.copyOf(criteria);
-            if (pilotCandidate != null && (!criteria.equals(ORDER_FILTER_CRITERIA)
+            if (pilotCandidate != null && (!criteria.equals(PilotEvidence.criteria(pilotCandidate.scope()))
                     || pilotCandidate.baseCommit().equals(commit))) {
                 throw new IllegalArgumentException("Pilot requires a distinct candidate and the fixed criteria");
             }
@@ -70,8 +68,13 @@ public final class AcceptanceEvidence {
 
     public static Contract orderFilterPilot(UUID runId, int revision, String baseCommit, String candidateCommit,
                                             String direction) {
-        return new Contract(runId, revision, candidateCommit, ORDER_FILTER_CRITERIA,
-                new PilotCandidate(baseCommit, direction));
+        return pilot(runId, revision, baseCommit, candidateCommit, direction, PilotEvidence.Scope.BACKEND);
+    }
+
+    public static Contract pilot(UUID runId, int revision, String baseCommit, String candidateCommit,
+                                 String direction, PilotEvidence.Scope scope) {
+        return new Contract(runId, revision, candidateCommit, PilotEvidence.criteria(scope),
+                new PilotCandidate(baseCommit, direction, scope));
     }
 
     public enum Status { PASSED, FAILED, SKIPPED, AMBIGUOUS, MISSING }
