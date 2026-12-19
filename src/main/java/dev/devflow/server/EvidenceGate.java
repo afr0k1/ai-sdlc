@@ -83,6 +83,9 @@ class EvidenceGate {
 
     String requirePassingEvidence(Connection connection, Run run, String commit) throws SQLException {
         if (!run.evidenceRequired()) {
+            if (isPilot(run.process())) {
+                throw new Conflict("Start a new pilot run with CI evidence enabled");
+            }
             return null;
         }
         Entry entry = bound(connection, run.id(), run.revision());

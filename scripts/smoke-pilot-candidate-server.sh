@@ -170,7 +170,7 @@ request 401 ci POST "$path/pilot-candidate" "$(candidate_body "$candidate")" >/d
 registered=$(request 200 operator POST "$path/pilot-candidate" "$(candidate_body "$candidate")")
 assert_json "$registered" '
     .contract.runId == $run and .contract.revision == 1 and .contract.commit == $candidate and .report == null and
-    .pilotCandidate.baseCommit == $base and .pilotCandidate.direction == "ASC" and
+    .contract.pilotCandidate.baseCommit == $base and .contract.pilotCandidate.direction == "ASC" and
     (.contract.criteria | length == 3 and all(.tests | length == 1)) and
     ([.contract.criteria[].tests[]] | sort) == ($tests | sort)
 ' --arg run "$run_id" --arg candidate "$candidate" --arg base "$base_sha" --argjson tests "$expected_tests"
@@ -206,7 +206,7 @@ stop_server
 start_server
 stored=$(request 200 operator GET "$path/evidence")
 assert_json "$stored" '
-    .pilotCandidate.baseCommit == $base and .pilotCandidate.direction == "ASC" and
+    .contract.pilotCandidate.baseCommit == $base and .contract.pilotCandidate.direction == "ASC" and
     .contract.commit == $candidate and .report.commit == $candidate and .report.passed == true
 ' --arg candidate "$candidate" --arg base "$base_sha"
 audit=$(request 200 operator GET "$path/decisions")
