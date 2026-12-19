@@ -170,11 +170,13 @@ async function main() {
         await json(await api.post('/api/templates', {data: {process: processName, version: 1, steps}}), 201,
             'Seed a separate Feature template for the browser test');
         const page = await browser.newPage({baseURL, viewport: {width: 1200, height: 900}});
+        page.setDefaultTimeout(15_000);
         const pageErrors = [];
         let leakedToRequestUrl = false;
         page.on('pageerror', error => pageErrors.push(error.message.split(token).join('[redacted]')));
         page.on('request', item => { if (item.url().includes(token)) leakedToRequestUrl = true; });
 
+        console.log('Operator smoke: open the console');
         const screen = await page.goto('/operator');
         assert.equal(screen.status(), 200, 'The sign-in shell should be public');
         const policy = screen.headers()['content-security-policy'] || '';
@@ -188,7 +190,9 @@ async function main() {
         await page.locator('#notice').waitFor({state: 'visible'});
         await page.locator('#workspace').waitFor({state: 'hidden'});
         assert((await page.locator('#token').inputValue()) === '', 'Rejected token input must be cleared');
+        await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('не подтверждена сервером'));
         await connect(page);
+        console.log('Operator smoke: create a v1 run');
         await page.locator('#process').selectOption(processName);
         await page.locator('#request').fill('Display only the current customer orders');
         const started = await action(page, '#start-run', 'Create the run from the browser', 201);
@@ -201,7 +205,9 @@ async function main() {
         await status(page, 'WAITING_REQUIREMENTS');
         assert.equal(await page.locator('#run-id').inputValue(), id, 'Opening a newly created run should fill its ID');
 
+        console.log('Operator smoke: publish v2 and reject a stale second draft');
         await verifyTemplateEditor(page, api, processName, id, steps);
+        console.log('Operator smoke: approve and revise the pinned v1 run');
 
         const approved = await action(page, '#approve-requirements', 'Approve revision one');
         assert.equal(approved.id, id, 'Continue the original run after publishing new templates');
@@ -220,6 +226,7 @@ async function main() {
         await status(page, 'WAITING_REQUIREMENTS');
         await storageAndUrlAreSafe(page);
 
+        console.log('Operator smoke: reload the session and finish the pinned run');
         await page.reload();
         await page.locator('#workspace').waitFor({state: 'hidden'});
         await fieldsCleared(page);

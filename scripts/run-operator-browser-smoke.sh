@@ -43,4 +43,4 @@ if ! $ready; then
     cat "$work/server.log" >&2
     exit 1
 fi
-DEVFLOW_UI_URL="$url" DEVFLOW_CI_TOKEN= DEVFLOW_GITHUB_TOKEN= node "$root/scripts/smoke-operator-ui.cjs"
+DEVFLOW_UI_URL="$url" DEVFLOW_CI_TOKEN= DEVFLOW_GITHUB_TOKEN= timeout --kill-after=5s 110s node "$root/scripts/smoke-operator-ui.cjs"
