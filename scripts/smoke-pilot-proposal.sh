@@ -214,6 +214,8 @@ def passed_cases(filename, count):
 assert passed_cases(sys.argv[1], 3) == passed_cases(sys.argv[2], 3)
 assert passed_cases(sys.argv[3], 6) == passed_cases(sys.argv[4], 6)
 PYTHON
+    without_credentials bash "$root/scripts/smoke-order-wire.sh" "$fullstack" "$tmp/order-wire"
+    [[ $(cat "$tmp/order-wire/commit.txt") == "$fullstack" ]]
     printf 'Fullstack proposal smoke passed: exact same SHA for independent Java and Node tests.\n'
 fi
 
