@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>DevFlow · Оператор</title>
+  <link rel="stylesheet" href="/operator/app.css">
+  <script src="/operator/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="identity">
+        <span class="brand-mark" aria-hidden="true">D</span>
+        <div><p class="brand-name">DevFlow</p><p class="brand-caption">Консоль оператора</p></div>
+      </div>
+      <div class="session">
+        <span id="session-state" class="session-state">Не подключено</span>
+        <button id="disconnect" class="button subtle" type="button" hidden>Выйти</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+
+    <section id="login" class="login-panel" aria-labelledby="login-title">
+      <div class="login-intro">
+        <p class="eyebrow">Рабочее пространство</p>
+        <h1 id="login-title">Согласования запуска</h1>
+        <p>Проверьте требования, результаты тестов и историю решений в одном месте.</p>
+        <div class="login-flow" aria-hidden="true"><span>Требования</span><span>Проверки</span><span>Ревью</span></div>
+      </div>
+      <form id="connect-form" class="login-form" autocomplete="off">
+        <label for="token">Токен оператора</label>
+        <input id="token" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_\-]{32,128}" placeholder="Вставьте токен доступа" autocomplete="off" spellcheck="false" required aria-describedby="token-help">
+        <p id="token-help" class="muted small">32–128 символов: латинские буквы, цифры, дефис или подчёркивание. Хранится только до выхода или закрытия страницы.</p>
+        <button id="connect" class="button primary wide" type="submit">Подключиться</button>
+      </form>
+    </section>
+
+    <section id="workspace" aria-labelledby="workspace-title" hidden>
+      <div class="workspace-header">
+        <div><p class="eyebrow">Контур оператора</p><h1 id="workspace-title">Запуски</h1></div>
+        <button id="reload" class="button secondary" type="button">Обновить</button>
+      </div>
+
+      <div class="work-grid">
+        <div class="stack">
+          <section class="panel" aria-labelledby="new-title">
+            <div class="panel-heading">
+              <p class="eyebrow">01 / Запуск</p><h2 id="new-title">Новая задача</h2>
+            </div>
+            <form id="start-form" class="form-stack">
+              <label for="process">Шаблон процесса</label>
+              <select id="process" required></select>
+              <p id="template-hint" class="muted small"></p>
+              <div id="bootstrap-block" class="bootstrap" hidden>
+                <p class="muted small">Можно добавить недостающие шаблоны Feature и Hotfix. Опубликованные версии не меняются.</p>
+                <button id="bootstrap-templates" class="button secondary" type="button">Добавить базовые шаблоны</button>
+              </div>
+              <label for="request">Требования</label>
+              <textarea id="request" rows="4" maxlength="16000" placeholder="Что нужно сделать и как это проверить?" required></textarea>
+              <button id="start-run" class="button primary wide" type="submit">Запустить</button>
+            </form>
+          </section>
+
+          <section class="panel panel-list" aria-labelledby="recent-title">
+            <div class="panel-heading heading-row">
+              <div><p class="eyebrow">Очередь</p><h2 id="recent-title">Список запусков</h2></div>
+              <span id="run-count" class="counter">0</span>
+            </div>
+            <ul id="run-list" class="run-list"></ul>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="panel" aria-labelledby="run-title">
+            <div class="panel-heading">
+              <p class="eyebrow">02 / Работа</p><h2 id="run-title">Карточка запуска</h2>
+            </div>
+            <form id="open-form" class="inline-form">
+              <div class="grow">
+                <label for="run-id">Идентификатор запуска</label>
+                <input id="run-id" class="mono" type="text" maxlength="36" placeholder="UUID запуска" autocomplete="off" spellcheck="false" required>
+              </div>
+              <button id="open-run" class="button secondary" type="submit">Открыть</button>
+            </form>
+            <div id="run-empty" class="empty">
+              <span class="empty-mark" aria-hidden="true">· · ·</span>
+              <p>Выберите запуск из списка или введите UUID.</p>
+            </div>
+            <div id="run-detail" class="run-detail" hidden>
+              <div class="run-summary">
+                <div><p id="run-process" class="eyebrow"></p><p id="run-uuid" class="mono muted small break"></p></div>
+                <span id="run-status" class="badge"></span>
+              </div>
+              <p id="run-request" class="request-text break"></p>
+              <div class="run-actions">
+                <p id="action-hint" class="muted small"></p>
+                <div class="button-row">
+                  <button id="approve-requirements" class="button primary" type="button" hidden>Согласовать требования</button>
+                  <button id="approve-review" class="button primary" type="button" hidden>Подтвердить ревью</button>
+                </div>
+              </div>
+              <details id="revision-panel" class="revision">
+                <summary>Изменить требования</summary>
+                <form id="revision-form" class="form-stack">
+                  <label for="revise-request">Текст новой ревизии</label>
+                  <textarea id="revise-request" rows="3" maxlength="16000" required></textarea>
+                  <div class="button-row"><button id="save-revision" class="button secondary" type="submit">Сохранить ревизию</button></div>
+                </form>
+              </details>
+            </div>
+          </section>
+
+          <section id="checks-panel" class="panel" aria-labelledby="checks-title" hidden>
+            <div class="panel-heading heading-row">
+              <div><p class="eyebrow">03 / Приёмка</p><h2 id="checks-title">Проверки и доказательства</h2></div>
+              <span id="job-status" class="badge"></span>
+            </div>
+            <div id="evidence"></div>
+          </section>
+
+          <section id="history-panel" class="panel" aria-labelledby="history-title" hidden>
+            <div class="panel-heading"><p class="eyebrow">Аудит</p><h2 id="history-title">История решений</h2></div>
+            <ol id="decisions" class="timeline"></ol>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer shell">DevFlow · Ручные решения · Без автоматической публикации</footer>
+</body>
+</html>

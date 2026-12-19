@@ -17,6 +17,20 @@ class VersionedWorkflowTest {
     private static final Template FEATURE_V1 = new Template("feature", 1, FEATURE);
 
     @Test
+    void listsOnlyLatestTemplateVersionsAndBoundsRuns() {
+        var workflow = new VersionedWorkflow(Snapshot.empty());
+        workflow.publish(FEATURE_V1);
+        workflow.publish(new Template("feature", 2, FEATURE));
+        workflow.publish(new Template("hotfix", 1, HOTFIX));
+
+        assertEquals(List.of("feature", "hotfix"), workflow.latestTemplates(100).stream().map(Template::process).toList());
+        assertEquals(2, workflow.latestTemplates(1).getFirst().version());
+        workflow.start("hotfix", "One");
+        var feature = workflow.start("feature", "Two");
+        assertEquals(List.of(feature), workflow.runs(1));
+    }
+
+    @Test
     void rejectsUnsafeOrderAndMissingGates() {
         assertThrows(IllegalArgumentException.class,
                 () -> new Template("feature", 1, HOTFIX));
