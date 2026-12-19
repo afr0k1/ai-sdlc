@@ -15,12 +15,20 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
 
 import dev.devflow.process.FlowCli;
+import dev.devflow.evidence.EvidenceCli;
 
 import static dev.devflow.DeliveryWorkflow.*;
 
 @SpringBootApplication
 public class DevFlowApplication {
     public static void main(String[] args) {
+        if (EvidenceCli.requested(args)) {
+            int result = EvidenceCli.run(args);
+            if (result != 0) {
+                System.exit(result);
+            }
+            return;
+        }
         if (FlowCli.requested(args)) {
             FlowCli.main(args);
             return;
