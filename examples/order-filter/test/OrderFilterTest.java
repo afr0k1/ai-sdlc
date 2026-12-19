@@ -1,3 +1,4 @@
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,7 +19,7 @@ class OrderFilterTest {
         var orders = List.of(otherPaid, ownPaid, ownNew, ownPaidLater);
 
         assertEquals(List.of(ownPaid, ownPaidLater),
-                OrderFilter.filter(orders, CUSTOMER, Optional.of(OrderFilter.Status.PAID)));
+                byId(OrderFilter.filter(orders, CUSTOMER, Optional.of(OrderFilter.Status.PAID))));
         assertEquals(List.of(),
                 OrderFilter.filter(orders, CUSTOMER, Optional.of(OrderFilter.Status.CANCELLED)));
     }
@@ -31,7 +32,12 @@ class OrderFilterTest {
         var orders = List.of(ownCancelled, otherNew, ownPaid);
 
         assertEquals(List.of(ownPaid), OrderFilter.filter(orders, CUSTOMER, Optional.of(OrderFilter.Status.PAID)));
-        assertEquals(List.of(ownCancelled, ownPaid), OrderFilter.filter(orders, CUSTOMER, Optional.empty()));
+        assertEquals(List.of(ownCancelled, ownPaid), byId(OrderFilter.filter(orders, CUSTOMER, Optional.empty())));
         assertEquals(List.of(), OrderFilter.filter(orders, "customer-without-orders", Optional.empty()));
+    }
+
+    // Sorting is a separate acceptance criterion so filtering must not assert iteration order.
+    private static List<OrderFilter.Order> byId(List<OrderFilter.Order> orders) {
+        return orders.stream().sorted(Comparator.comparing(OrderFilter.Order::id)).toList();
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs only the two reviewed order-filter fixture sources from the exact checkout.
+# Runs only the fixed order-filter fixture sources from the exact checkout.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -8,8 +8,13 @@ if [[ $# == 1 && $1 == --pull-image ]]; then
     # Provision the pinned toolchain separately; the test invocation never pulls.
     exec docker pull "$image"
 fi
+sorting=false
+if [[ ${1:-} == --sorting-contract ]]; then
+    sorting=true
+    shift
+fi
 if [[ $# != 2 || ! $1 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || -z $2 || -e $2 || -L $2 ]]; then
-    printf 'Usage: %s FULL_HEAD_SHA NEW_OUTPUT_DIRECTORY\n' "$0" >&2
+    printf 'Usage: %s [--sorting-contract] FULL_HEAD_SHA NEW_OUTPUT_DIRECTORY\n' "$0" >&2
     exit 2
 fi
 expected=$1
@@ -40,7 +45,13 @@ trap 'exit 143' TERM
 mkdir -m 755 -- "$scratch/in"
 mkdir -m 777 -- "$scratch/out" # Parent is 0700. The anonymous container UID can write only this mount.
 cp -- "$junit" "$scratch/in/junit.jar"
-for path in examples/order-filter/src/OrderFilter.java examples/order-filter/test/OrderFilterTest.java; do
+files=(examples/order-filter/src/OrderFilter.java examples/order-filter/test/OrderFilterTest.java)
+selectors=(--select-class=OrderFilterTest)
+if $sorting; then
+    files+=(examples/order-filter/test/OrderFilterSortingTest.java)
+    selectors+=(--select-class=OrderFilterSortingTest)
+fi
+for path in "${files[@]}"; do
     entry=$(git -C "$root" ls-tree "$expected" -- "$path")
     if [[ $entry != '100644 blob '* ]]; then
         printf 'The pinned fixture is missing or is not a regular Git file: %s\n' "$path" >&2
@@ -63,11 +74,11 @@ timeout --signal=TERM --kill-after=5s 90s docker run --rm --name "$container" --
     --entrypoint /bin/sh "$image" -euc '
         mkdir /work/classes
         javac -J-Xmx128m -J-XX:ActiveProcessorCount=2 -proc:none -encoding UTF-8 \
-            -cp /in/junit.jar -d /work/classes /in/OrderFilter.java /in/OrderFilterTest.java
+            -cp /in/junit.jar -d /work/classes /in/*.java
         java -Xmx128m -XX:ActiveProcessorCount=2 -jar /in/junit.jar execute \
             --disable-banner --disable-ansi-colors --details=none --fail-if-no-tests \
-            --class-path=/work/classes --select-class=OrderFilterTest --reports-dir=/out
-    ' || status=$?
+            --class-path=/work/classes --reports-dir=/out "$@"
+    ' devflow "${selectors[@]}" || status=$?
 
 # Do not export artifacts from a killed, timed-out, or otherwise failed container.
 # JUnit exit 1 is a completed test run with failures; preserve its report and exit code.
