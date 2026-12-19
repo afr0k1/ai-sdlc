@@ -174,6 +174,15 @@
               <span id="job-status" class="badge"></span>
             </div>
             <div id="evidence"></div>
+            <p id="repair-status" class="repair-status muted small" role="status" hidden></p>
+            <section id="repair-panel" class="repair-panel" aria-labelledby="repair-title" hidden>
+              <p class="eyebrow">Ручная проверка</p>
+              <h3 id="repair-title">Предложение по исправлению</h3>
+              <p id="repair-context" class="muted small break"></p>
+              <ul id="repair-changes" class="repair-changes"></ul>
+              <p class="small">Не пройдены: <span id="repair-criteria" class="repair-criteria"></span></p>
+              <p class="muted small">Изменения не применены. Если предложение подходит, создайте новую ревизию вручную.</p>
+            </section>
           </section>
 
           <section id="history-panel" class="panel" aria-labelledby="history-title" hidden>

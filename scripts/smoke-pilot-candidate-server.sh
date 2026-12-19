@@ -397,6 +397,9 @@ if [[ -n $failed_artifacts ]]; then
         and .suggestion == {direction:"ASC",frontendRole:"STATUS",criterionIds:["AC-3","AC-7","AC-8"]}' --arg sha "$candidate"
     request 409 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
     request 409 operator GET "$path/draft-pr" >/dev/null
+    if [[ ${DEVFLOW_VERIFY_REPAIR_UI:-false} == true ]]; then
+        DEVFLOW_UI_URL="$base" DEVFLOW_REPAIR_UI_RUN_ID="$run_id" node "$root/scripts/smoke-repair-ui.cjs"
+    fi
     revised=$(request 200 operator POST "$path/revisions" '{"revision":1,"request":"Keep ascending sort and polite status"}')
     assert_json "$revised" '.revision == 2 and .status == "WAITING_REQUIREMENTS"'
     request 204 operator GET "$path/repair-suggestion" >/dev/null

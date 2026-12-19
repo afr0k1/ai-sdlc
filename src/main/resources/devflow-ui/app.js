@@ -105,6 +105,7 @@
     el("evidence").replaceChildren();
     el("decisions").replaceChildren();
     clearRequirements();
+    clearRepair();
   }
 
   async function api(path, signal, data) {
@@ -322,6 +323,7 @@
 
   async function loadRun(id, signal) {
     state.stale = true;
+    clearRepair();
     const [run, job, evidence, decisions] = await Promise.all([
       api(endpoints(id), signal),
       api(endpoints(id, "/jobs"), signal),
@@ -350,7 +352,19 @@
       requirementsIssue: invalidDraft ? "Получен неполный черновик. Обновите карточку." : requirementsIssue,
       invalidDraft };
     el("run-id").value = id;
-    if (state.stale) announce("Во время загрузки изменилась ревизия. Нажмите «Обновить».", "error");
+    if (state.stale) {
+      announce("Во время загрузки изменилась ревизия. Нажмите «Обновить».", "error");
+      return;
+    }
+    const candidate = repairCandidate(run, evidence);
+    if (candidate) {
+      const current = state.detail;
+      current.repair = { message: "Проверяем, есть ли предложение для этого отчёта." };
+      render();
+      const repair = await loadRepair(run, evidence.report, candidate, signal);
+      signal.throwIfAborted();
+      if (state.detail === current) current.repair = repair;
+    }
   }
 
   function renderTemplateChoices() {
@@ -415,6 +429,7 @@
     const criteria = node("ul", "evidence-list");
     for (const criterion of report.criteria ?? []) {
       const card = node("li", "evidence-item");
+      if (repairCriterionIds.has(criterion.id)) card.id = "evidence-criterion-" + criterion.id;
       const heading = node("div", "heading-row");
       heading.append(node("strong", "mono small", criterion.id), badge(node("span", "badge"),
           criterion.passed ? ["Пройден", "green"] : ["Не пройден", "red"]));
@@ -429,6 +444,113 @@
       criteria.append(card);
     }
     view.append(criteria);
+  }
+
+  const repairCriterionIds = new Set(["AC-3", "AC-7", "AC-8"]);
+  const noRepairReasons = new Set([
+    "NO_TYPED_CANDIDATE", "EVIDENCE_MISSING", "EVIDENCE_NOT_TRUSTED", "EVIDENCE_IDENTITY_MISMATCH",
+    "EVIDENCE_INCOMPLETE_OR_INCONSISTENT", "NO_FAILED_CRITERIA", "UNSUPPORTED_FAILURE_PATTERN",
+  ]);
+
+  function repairCandidate(run, evidence) {
+    const scope = pilotScope(run.process)?.[0];
+    const contract = evidence?.contract;
+    const candidate = contract?.pilotCandidate;
+    const report = evidence?.report;
+    if (!scope || !candidate || (candidate.scope ?? "BACKEND") !== scope || report?.origin !== "CI_TOKEN"
+        || report.passed !== false || typeof contract.commit !== "string" || !sha.test(contract.commit)
+        || report.commit !== contract.commit
+        || ![contract, report].every((item) => item.runId === run.id && item.revision === run.revision)) return null;
+
+    const direction = candidate.direction ?? null;
+    const frontendRole = candidate.frontendRole ?? null;
+    if (scope === "FRONTEND" ? direction !== null : direction !== "ASC" && direction !== "DESC") return null;
+    if (scope === "BACKEND" ? frontendRole !== null : frontendRole !== "STATUS" && frontendRole !== "ALERT") return null;
+    return { scope, commit: contract.commit, direction, frontendRole };
+  }
+
+  async function loadRepair(run, report, candidate, signal) {
+    let result;
+    try {
+      result = await api(endpoints(run.id, "/repair-suggestion"), signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      return { message: "Не удалось загрузить предложение. Результаты CI доступны выше.", error: true };
+    }
+    if (result === null) return null;
+    if (result?.runId !== run.id || result.revision !== run.revision || result.candidateCommit !== candidate.commit
+        || result.scope !== candidate.scope || (result.originalDirection ?? null) !== candidate.direction
+        || (result.originalFrontendRole ?? null) !== candidate.frontendRole) {
+      return { message: "Предложение не совпадает с текущей ревизией или коммитом. Обновите карточку.", error: true };
+    }
+    const suggestion = result.suggestion;
+    if (suggestion == null && noRepairReasons.has(result.reason)) {
+      return { message: "Для этого отчёта нет предложения по исправлению." };
+    }
+    if (!suggestion || result.reason !== "REVIEWED_CORRECTION_AVAILABLE") {
+      return { message: "Не удалось проверить предложение. Результаты CI доступны выше.", error: true };
+    }
+
+    const direction = suggestion.direction ?? null;
+    const frontendRole = suggestion.frontendRole ?? null;
+    const changes = [];
+    const expectedIds = [];
+    if (direction !== candidate.direction) {
+      if (candidate.direction !== "DESC" || direction !== "ASC") return invalidRepair();
+      changes.push(["Сортировка заказов", "DESC → ASC"]);
+      expectedIds.push("AC-3");
+    }
+    if (frontendRole !== candidate.frontendRole) {
+      if (candidate.frontendRole !== "ALERT" || frontendRole !== "STATUS") return invalidRepair();
+      changes.push(["Роль пустого состояния", "ALERT → STATUS"]);
+      expectedIds.push("AC-7", "AC-8");
+    }
+    const failed = Array.isArray(report.criteria) && report.criteria.filter((criterion) => criterion?.passed === false);
+    const matchesExpected = (ids) => Array.isArray(ids) && ids.length === expectedIds.length
+      && new Set(ids).size === ids.length && expectedIds.every((id) => ids.includes(id));
+    if (!changes.length || !matchesExpected(suggestion.criterionIds) || !failed
+        || !matchesExpected(failed.map((criterion) => criterion.id))
+        || !failed.every((criterion) => Array.isArray(criterion.tests) && criterion.tests.length > 0
+          && criterion.tests.every((test) => test?.status === "FAILED"))) return invalidRepair();
+
+    return { changes, criterionIds: expectedIds, commit: candidate.commit, revision: run.revision };
+  }
+
+  function invalidRepair() {
+    return { message: "Не удалось проверить предложение. Результаты CI доступны выше.", error: true };
+  }
+
+  function clearRepair() {
+    el("repair-panel").hidden = true;
+    el("repair-status").hidden = true;
+    delete el("repair-status").dataset.kind;
+    for (const id of ["repair-status", "repair-context"]) el(id).textContent = "";
+    for (const id of ["repair-changes", "repair-criteria"]) el(id).replaceChildren();
+  }
+
+  function renderRepair(repair) {
+    clearRepair();
+    if (!repair || state.stale) return;
+    if (!repair.changes) {
+      const status = el("repair-status");
+      status.textContent = repair.message;
+      status.dataset.kind = repair.error ? "error" : "info";
+      status.hidden = false;
+      return;
+    }
+    el("repair-panel").hidden = false;
+    el("repair-context").append(node("span", "", "Ревизия " + repair.revision + " · "),
+      node("code", "mono", repair.commit));
+    el("repair-changes").replaceChildren(...repair.changes.map(([name, choice]) => {
+      const item = node("li");
+      item.append(node("strong", "small", name), node("code", "mono small", choice));
+      return item;
+    }));
+    el("repair-criteria").replaceChildren(...repair.criterionIds.map((id) => {
+      const link = node("a", "mono", id);
+      link.href = "#evidence-criterion-" + id;
+      return link;
+    }));
   }
 
   const formatter = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
@@ -599,6 +721,7 @@
     el("action-hint").textContent = hint;
     renderRequirements(detail, busy);
     renderEvidence(evidence);
+    renderRepair(busy && detail.repair?.changes ? null : detail.repair);
     renderDecisions(decisions);
   }
 
