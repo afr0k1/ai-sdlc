@@ -67,6 +67,7 @@ jobs:
       - run: bash scripts/smoke-pilot-proposal.sh
         env:
           DEVFLOW_VERIFY_CANDIDATE_SERVER: 'true'
+          DEVFLOW_VERIFY_FRONTEND_PROPOSAL: 'true'
           DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
           DEVFLOW_DB_USER: devflow_ci
           DEVFLOW_DB_PASSWORD: local-ci-password

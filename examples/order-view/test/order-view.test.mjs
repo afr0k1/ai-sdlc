@@ -60,6 +60,11 @@ class FakeElement {
     this.textContent = "";
   }
 
+  setAttribute(name, value) {
+    this.attributes ??= new Map();
+    this.attributes.set(name, value);
+  }
+
   set innerHTML(_) {
     assert.fail("Order rendering must not parse HTML");
   }

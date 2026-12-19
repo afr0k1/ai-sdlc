@@ -66,9 +66,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         pathlib.Path(sys.argv[2]).write_text(json.dumps(query, ensure_ascii=False), encoding="utf-8")
+        frontend = "OrderView" in str(query.get("messages", []))
+        choice = {"role": "STATUS"} if frontend else {"direction": "ASC"}
         response = json.dumps({
             "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
-            "message": {"role": "assistant", "content": json.dumps({"direction": "ASC"})},
+            "message": {"role": "assistant", "content": json.dumps(choice)},
         }).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -136,4 +138,42 @@ printf 'Proposal smoke passed: structured Ollama response, exact candidate commi
 
 if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
     bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass"
+fi
+
+if [[ ${DEVFLOW_VERIFY_FRONTEND_PROPOSAL:-false} == true ]]; then
+    git -C "$root" show "$base:examples/order-view/src/order-view.mjs" >"$tmp/source.mjs"
+    printf 'Requesting frontend proposal from the local Ollama fixture...\n'
+    SPRING_AI_RETRY_MAX_ATTEMPTS=1 without_credentials timeout --kill-after=5s 45s java -jar "$jar" \
+        --frontend-pilot-propose "--base-commit=$base" "--source=$tmp/source.mjs" \
+        "--task=Announce empty order results as a polite status without interrupting" \
+        "--out=$tmp/frontend-proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"
+    jq -e '((.tools // []) | length == 0) and
+        ([.messages[].content] | tostring | contains("polite status") and contains("OrderView"))' \
+        "$tmp/model-request.json" >/dev/null
+    jq -e --arg sha "$base" '.baseCommit == $sha and .role == "STATUS"' "$tmp/frontend-proposal.json" >/dev/null
+
+    without_credentials bash "$root/scripts/test-frontend-pilot-proposal.sh" "$base" "$tmp/frontend-proposal.json" "$tmp/frontend-pass"
+    [[ $(cat "$tmp/frontend-pass/commit.txt") != "$base" && $(cat "$tmp/frontend-pass/base-commit.txt") == "$base" ]]
+    grep -q -F 'message.setAttribute("role", "status");' "$tmp/frontend-pass/proposal.diff"
+
+    jq '.role = "ALERT"' "$tmp/frontend-proposal.json" >"$tmp/frontend-alert.json"
+    rc=0
+    without_credentials bash "$root/scripts/test-frontend-pilot-proposal.sh" "$base" "$tmp/frontend-alert.json" "$tmp/frontend-fail" || rc=$?
+    [[ $rc == 1 && -s $tmp/frontend-fail/frontend-junit.xml ]]
+
+    python3 - "$tmp/frontend-pass/frontend-junit.xml" "$tmp/frontend-fail/frontend-junit.xml" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+
+for filename, reject in zip(sys.argv[1:], (False, True)):
+    cases = list(ET.parse(filename).getroot().iter("testcase"))
+    assert len(cases) == 6, [c.attrib for c in cases]
+    failures = {c.get("name") for c in cases if c.find("failure") is not None or c.find("error") is not None}
+    expected = {
+        "announces no orders as a polite status without changing the message",
+        "announces no matches as a polite status without changing the message",
+    } if reject else set()
+    assert failures == expected, failures
+PYTHON
+    printf 'Frontend proposal smoke passed: exact candidate, trusted Node tests, and STATUS/ALERT discrimination.\n'
 fi

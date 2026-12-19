@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
 
 import dev.devflow.process.FlowCli;
+import dev.devflow.proposal.FrontendPilotProposalCli;
 import dev.devflow.proposal.PilotProposalCli;
 import dev.devflow.evidence.EvidenceCli;
 
@@ -23,6 +24,13 @@ import static dev.devflow.DeliveryWorkflow.*;
 @SpringBootApplication
 public class DevFlowApplication {
     public static void main(String[] args) {
+        if (FrontendPilotProposalCli.rendering(args)) {
+            int result = FrontendPilotProposalCli.render(args);
+            if (result != 0) {
+                System.exit(result);
+            }
+            return;
+        }
         if (PilotProposalCli.rendering(args)) {
             int result = PilotProposalCli.render(args);
             if (result != 0) {
@@ -41,7 +49,11 @@ public class DevFlowApplication {
             FlowCli.main(args);
             return;
         }
-        if (java.util.Arrays.asList(args).contains("--pilot-propose")) {
+        boolean frontendProposal = FrontendPilotProposalCli.proposing(args);
+        if (frontendProposal) {
+            FrontendPilotProposalCli.validateProposalArguments(args);
+        }
+        if (frontendProposal || java.util.Arrays.asList(args).contains("--pilot-propose")) {
             try (var context = SpringApplication.run(DevFlowApplication.class, args)) {
                 if (!context.isActive()) {
                     throw new IllegalStateException("Pilot model context did not start");
@@ -57,6 +69,11 @@ public class DevFlowApplication {
     ApplicationRunner run(ApplicationContext context) {
         return args -> {
             Consumer<String> log = System.out::println;
+            if (FrontendPilotProposalCli.proposing(args.getSourceArgs())) {
+                FrontendPilotProposalCli.propose(args.getSourceArgs(), context.getBean(ChatModel.class),
+                        context.getEnvironment().getRequiredProperty("spring.ai.ollama.base-url"));
+                return;
+            }
             if (args.containsOption("pilot-propose")) {
                 PilotProposalCli.propose(args.getSourceArgs(), context.getBean(ChatModel.class),
                         context.getEnvironment().getRequiredProperty("spring.ai.ollama.base-url"));
