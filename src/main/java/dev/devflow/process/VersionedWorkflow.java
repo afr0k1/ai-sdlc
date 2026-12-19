@@ -1,5 +1,6 @@
 package dev.devflow.process;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -45,10 +46,27 @@ public final class VersionedWorkflow {
         }
     }
 
-    public record Snapshot(Map<String, Template> templates, Map<UUID, Run> runs) {
+    public enum DecisionKind { APPROVE_REQUIREMENTS, APPROVE_REVIEW }
+
+    public record Decision(UUID runId, int revision, DecisionKind decision, String operator, Instant at) {}
+
+    public static final class Conflict extends IllegalArgumentException {
+        public Conflict(String message) { super(message); }
+    }
+
+    public static final class NotFound extends IllegalArgumentException {
+        public NotFound(String message) { super(message); }
+    }
+
+    public record Snapshot(Map<String, Template> templates, Map<UUID, Run> runs, List<Decision> decisions) {
         public Snapshot {
             templates = new HashMap<>(templates);
             runs = new HashMap<>(runs);
+            decisions = decisions == null ? new ArrayList<>() : new ArrayList<>(decisions);
+        }
+
+        public Snapshot(Map<String, Template> templates, Map<UUID, Run> runs) {
+            this(templates, runs, List.of());
         }
 
         public static Snapshot empty() {
@@ -68,13 +86,13 @@ public final class VersionedWorkflow {
             if (existing.equals(template)) {
                 return existing;
             }
-            throw new IllegalArgumentException("Published template versions are immutable");
+            throw new Conflict("Published template versions are immutable");
         }
         int expectedVersion = state.templates().values().stream()
                 .filter(p -> p.process().equals(template.process()))
                 .mapToInt(Template::version).max().orElse(0) + 1;
         if (template.version() != expectedVersion) {
-            throw new IllegalArgumentException("Expected next process version " + expectedVersion);
+            throw new Conflict("Expected next process version " + expectedVersion);
         }
         state.templates().put(template.key(), template);
         return template;
@@ -83,7 +101,7 @@ public final class VersionedWorkflow {
     public Run start(String process, String request) {
         var template = state.templates().values().stream().filter(p -> p.process().equals(process))
                 .max(java.util.Comparator.comparingInt(Template::version))
-                .orElseThrow(() -> new IllegalArgumentException("No published process: " + process));
+                .orElseThrow(() -> new NotFound("No published process: " + process));
         var run = new Run(UUID.randomUUID(), process, template.version(), 1, nonBlank(request),
                 Status.WAITING_REQUIREMENTS, List.of(), null, null);
         return save(advance(run));
@@ -92,7 +110,7 @@ public final class VersionedWorkflow {
     public Run show(UUID id) {
         var run = state.runs().get(id);
         if (run == null) {
-            throw new IllegalArgumentException("Unknown run: " + id);
+            throw new NotFound("Unknown run: " + id);
         }
         return run;
     }
@@ -101,7 +119,7 @@ public final class VersionedWorkflow {
         var run = show(id);
         requireRevision(run, expectedRevision);
         if (run.status() == Status.SIMULATION_COMPLETE) {
-            throw new IllegalArgumentException("A completed run cannot be revised");
+            throw new Conflict("A completed run cannot be revised");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision() + 1,
                 nonBlank(request), Status.WAITING_REQUIREMENTS, List.of(), null, null)));
@@ -111,7 +129,7 @@ public final class VersionedWorkflow {
         var run = show(id);
         requireRevision(run, expectedRevision);
         if (run.status() != Status.WAITING_REQUIREMENTS) {
-            throw new IllegalArgumentException("Run is not waiting for requirements approval");
+            throw new Conflict("Run is not waiting for requirements approval");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision(), run.request(),
                 run.status(), run.executed(), run.revision(), null)));
@@ -121,10 +139,26 @@ public final class VersionedWorkflow {
         var run = show(id);
         requireRevision(run, expectedRevision);
         if (run.status() != Status.WAITING_REVIEW) {
-            throw new IllegalArgumentException("Run is not waiting for review");
+            throw new Conflict("Run is not waiting for review");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision(), run.request(),
                 run.status(), run.executed(), run.requirementsApprovedRevision(), run.revision())));
+    }
+
+    public Run decide(UUID id, int expectedRevision, DecisionKind decision, String operator, Instant at) {
+        nonBlank(operator);
+        java.util.Objects.requireNonNull(at);
+        Run run = switch (decision) {
+            case APPROVE_REQUIREMENTS -> approve(id, expectedRevision);
+            case APPROVE_REVIEW -> review(id, expectedRevision);
+        };
+        state.decisions().add(new Decision(id, expectedRevision, decision, operator, at));
+        return run;
+    }
+
+    public List<Decision> decisions(UUID id) {
+        show(id);
+        return state.decisions().stream().filter(entry -> entry.runId().equals(id)).toList();
     }
 
     private Run advance(Run run) {
@@ -157,7 +191,7 @@ public final class VersionedWorkflow {
 
     private static void requireRevision(Run run, int expectedRevision) {
         if (run.revision() != expectedRevision) {
-            throw new IllegalArgumentException("Stale revision: expected " + expectedRevision
+            throw new Conflict("Stale revision: expected " + expectedRevision
                     + ", current " + run.revision());
         }
     }

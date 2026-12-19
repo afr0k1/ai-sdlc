@@ -13,6 +13,20 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: devflow_ci
+          POSTGRES_USER: devflow_ci
+          POSTGRES_PASSWORD: local-ci-password
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U devflow_ci -d devflow_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -23,3 +37,9 @@ jobs:
           java-version: '21'
       - run: ./gradlew --no-daemon clean check bootJar
       - run: bash scripts/smoke-versioned-flow.sh
+      - run: bash scripts/smoke-server.sh
+        env:
+          DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
+          DEVFLOW_DB_USER: devflow_ci
+          DEVFLOW_DB_PASSWORD: local-ci-password
+          DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
