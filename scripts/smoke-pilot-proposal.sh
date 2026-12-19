@@ -80,7 +80,16 @@ class Handler(BaseHTTPRequestHandler):
                               {"text": "Announce empty results with a polite status", "sourceIds": ["request"]}
                           ], "questions": []}
             else:
-                choice = {"role": "STATUS"} if "OrderView" in messages else {"direction": "ASC"}
+                frontend = "OrderView" in messages
+                if "[APPROVED_REQUIREMENTS]" in messages:
+                    if not all(fragment in messages for fragment in
+                               ("Update order list behavior", "AC-1: Sort orders by ascending ID",
+                                "AC-2: Announce empty results with a polite status")):
+                        self.send_error(400)
+                        return
+                    with pathlib.Path(sys.argv[2]).with_name("approved-lanes.txt").open("a") as calls:
+                        calls.write("FRONTEND\n" if frontend else "BACKEND\n")
+                choice = {"role": "STATUS"} if frontend else {"direction": "ASC"}
             result = {
                 "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
                 "message": {"role": "assistant", "content": json.dumps(choice)},
@@ -228,4 +237,5 @@ if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
     DEVFLOW_SMOKE_OLLAMA_URL="http://127.0.0.1:$(cat "$tmp/port")" \
         bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" \
         "$tmp/fullstack-pass" "$tmp/fullstack-fail"
+    [[ $(sort "$tmp/approved-lanes.txt") == "$(printf 'BACKEND\nFRONTEND')" ]]
 fi
