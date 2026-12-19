@@ -66,9 +66,25 @@ require_active() {
 
 require_active
 process=$(jq -er '.process' "$work/response.json")
-# Sentinel preserves trailing newlines through Bash command substitution.
-task=$(jq -erj '.request + "."' "$work/response.json")
-task=${task%.}
+if jq -e '.requirementsDraftRequired == true' "$work/response.json" >/dev/null; then
+    api 200 "$operator" GET "/api/runs/$id/requirements-draft"
+    jq -e --arg id "$id" --argjson rev "$revision" '
+        .runId == $id and .revision == $rev and .spec.questions == []
+        and (.spec.goal | type == "string" and length > 0 and (contains("\u0000") | not))
+        and (.spec.criteria | type == "array" and length > 0
+            and all((.id | type == "string" and test("^AC-[1-9][0-9]*$"))
+                and (.text | type == "string" and length > 0 and (contains("\u0000") | not))))
+    ' "$work/response.json" >/dev/null || fail 'The approved requirements draft does not match the run revision.'
+    task=$(jq -er '
+        "[APPROVED_REQUIREMENTS]\nGoal: " + .spec.goal + "\n"
+        + (.spec.criteria | map(.id + ": " + .text) | join("\n"))
+    ' "$work/response.json")
+else
+    # Sentinel preserves trailing newlines through Bash command substitution.
+    task=$(jq -erj '.request + "."' "$work/response.json")
+    task=${task%.}
+fi
+(( ${#task} <= 4000 )) || fail 'The verified pilot accepts at most 4000 characters of approved requirements.'
 case "$process" in
     pilot-order-filter|pilot-order-filter-*) scope=BACKEND; count=3 ;;
     pilot-order-view|pilot-order-view-*) scope=FRONTEND; count=6 ;;
