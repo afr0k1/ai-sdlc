@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import dev.devflow.proposal.FrontendPilotEdit.Role;
+
 /** Evaluates supplied evidence; it does not run tests or attest the origin of artifacts. */
 public final class AcceptanceEvidence {
     private AcceptanceEvidence() {}
@@ -29,7 +31,11 @@ public final class AcceptanceEvidence {
         }
     }
 
-    public record PilotCandidate(String baseCommit, String direction, PilotEvidence.Scope scope) {
+    public record PilotCandidate(String baseCommit, String direction, PilotEvidence.Scope scope, Role frontendRole) {
+        public PilotCandidate(String baseCommit, String direction, PilotEvidence.Scope scope) {
+            this(baseCommit, direction, scope, null);
+        }
+
         public PilotCandidate {
             baseCommit = normalizeCommit(baseCommit);
             // Old JSON snapshots did not carry a scope: they were backend-only.
@@ -38,6 +44,10 @@ public final class AcceptanceEvidence {
                     : !"ASC".equals(direction) && !"DESC".equals(direction)) {
                 throw new IllegalArgumentException("Expected a typed direction only for a backend change");
             }
+            if (scope == PilotEvidence.Scope.BACKEND && frontendRole != null) {
+                throw new IllegalArgumentException("A backend-only candidate cannot include a frontend role");
+            }
+            // Prior frontend or fullstack snapshots have no role and retain their original criteria.
         }
     }
 
@@ -59,7 +69,7 @@ public final class AcceptanceEvidence {
                 }
             }
             criteria = List.copyOf(criteria);
-            if (pilotCandidate != null && (!criteria.equals(PilotEvidence.criteria(pilotCandidate.scope()))
+            if (pilotCandidate != null && (!criteria.equals(PilotEvidence.criteria(pilotCandidate.scope(), pilotCandidate.frontendRole()))
                     || pilotCandidate.baseCommit().equals(commit))) {
                 throw new IllegalArgumentException("Pilot requires a distinct candidate and the fixed criteria");
             }
@@ -73,8 +83,14 @@ public final class AcceptanceEvidence {
 
     public static Contract pilot(UUID runId, int revision, String baseCommit, String candidateCommit,
                                  String direction, PilotEvidence.Scope scope) {
-        return new Contract(runId, revision, candidateCommit, PilotEvidence.criteria(scope),
-                new PilotCandidate(baseCommit, direction, scope));
+        return pilot(runId, revision, baseCommit, candidateCommit, direction, scope, null);
+    }
+
+    public static Contract pilot(UUID runId, int revision, String baseCommit, String candidateCommit,
+                                 String direction, PilotEvidence.Scope scope, Role frontendRole) {
+        var candidate = new PilotCandidate(baseCommit, direction, scope, frontendRole);
+        return new Contract(runId, revision, candidateCommit,
+                PilotEvidence.criteria(candidate.scope(), candidate.frontendRole()), candidate);
     }
 
     public enum Status { PASSED, FAILED, SKIPPED, AMBIGUOUS, MISSING }

@@ -3,12 +3,14 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-if [[ $# != 2 ]]; then
-    printf 'Usage: %s FULL_BASE_SHA PASS_ARTIFACT_DIR\n' "$0" >&2
+if [[ $# != 4 ]]; then
+    printf 'Usage: %s FULL_BASE_SHA BACKEND_ARTIFACT_DIR FRONTEND_ARTIFACT_DIR FULLSTACK_ARTIFACT_DIR\n' "$0" >&2
     exit 2
 fi
 base_sha=$1
 artifacts=$2
+frontend_artifacts=$3
+fullstack_artifacts=$4
 jar="$root/build/libs/devflow-0.1.0-SNAPSHOT.jar"
 if [[ ! -f $jar ]]; then
     printf 'Build with: ./gradlew clean check bootJar\n' >&2
@@ -228,38 +230,61 @@ request 503 operator POST "$path/draft-pr" "$publish_body" >/dev/null
 
 printf 'Pilot candidate server smoke passed: immutable binding, three trusted tests, exact candidate approval and durable metadata.\n'
 
-# Backend and frontend reports below were produced by independent runners on the same candidate.
-frontend_report="$artifacts/frontend/frontend-junit.xml"
-[[ -s $frontend_report && $(cat "$artifacts/frontend/commit.txt") == "$candidate" ]]
+# Every route uses the candidate produced for that route, not a baseline or a borrowed test report.
+backend_candidate=$candidate
+frontend_candidate=$(cat "$frontend_artifacts/commit.txt")
+joint_candidate=$(cat "$fullstack_artifacts/commit.txt")
+[[ $frontend_candidate =~ $sha_pattern && $joint_candidate =~ $sha_pattern &&
+   $frontend_candidate != "$base_sha" && $joint_candidate != "$base_sha" &&
+   $frontend_candidate != "$backend_candidate" && $joint_candidate != "$backend_candidate" &&
+   $frontend_candidate != "$joint_candidate" &&
+   $(cat "$frontend_artifacts/base-commit.txt") == "$base_sha" &&
+   $(cat "$fullstack_artifacts/base-commit.txt") == "$base_sha" &&
+   $(cat "$fullstack_artifacts/backend-commit.txt") == "$joint_candidate" &&
+   $(cat "$fullstack_artifacts/frontend-commit.txt") == "$joint_candidate" ]]
+[[ -s $frontend_artifacts/frontend-junit.xml && -s $fullstack_artifacts/frontend-junit.xml &&
+   -s $fullstack_artifacts/TEST-junit-jupiter.xml ]]
 
 for route in view stack; do
     process="pilot-order-$route-smoke-$(date +%s)-$BASHPID-$RANDOM"
     scope=FRONTEND
-    count=3
+    count=6
     direction=null
+    candidate=$frontend_candidate
+    frontend_report="$frontend_artifacts/frontend-junit.xml"
+    frontend_sha=$frontend_candidate
     if [[ $route == stack ]]; then
         scope=FULLSTACK
-        count=6
+        count=9
         direction='"ASC"'
+        candidate=$joint_candidate
+        frontend_report="$fullstack_artifacts/frontend-junit.xml"
+        frontend_sha=$(cat "$fullstack_artifacts/frontend-commit.txt")
+        report="$fullstack_artifacts/TEST-junit-jupiter.xml"
     fi
     template=$(jq -cn --arg process "$process" \
         '{process:$process,version:1,steps:["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}')
     request 201 operator POST /api/templates "$template" >/dev/null
     run=$(request 201 operator POST /api/runs "$(jq -cn --arg process "$process" \
-        '{process:$process,request:"Apply the selected order fixture checks"}')")
+        '{process:$process,request:"Apply the selected order fixture changes"}')")
     run_id=$(jq -er .id <<<"$run")
     path="/api/runs/$run_id"
-    binding=$(candidate_body "$candidate" | jq --argjson direction "$direction" '.direction = $direction')
+    binding=$(candidate_body "$candidate" | jq --argjson direction "$direction" \
+        '.direction = $direction | .frontendRole = "STATUS"')
     request 409 operator POST "$path/pilot-candidate" "$binding" >/dev/null
     request 200 operator POST "$path/decisions" '{"revision":1,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
     wait_for_job "$run_id" 1
     request 409 operator POST "$path/evidence-contract" "$different_contract" >/dev/null
+    request 400 operator POST "$path/pilot-candidate" "$(jq 'del(.frontendRole)' <<<"$binding")" >/dev/null
     registered=$(request 200 operator POST "$path/pilot-candidate" "$binding")
-    assert_json "$registered" '.contract.pilotCandidate.scope == $scope and (.contract.criteria | length == $count)' \
-        --arg scope "$scope" --argjson count "$count"
+    assert_json "$registered" '.contract.pilotCandidate.scope == $scope and .contract.pilotCandidate.frontendRole == "STATUS"
+        and (.contract.criteria | length == $count)' --arg scope "$scope" --argjson count "$count"
+    request 200 operator POST "$path/pilot-candidate" "$binding" >/dev/null
+    request 409 operator POST "$path/pilot-candidate" "$(jq '.frontendRole = "ALERT"' <<<"$binding")" >/dev/null
 
-    jq -cn --arg runId "$run_id" --arg commit "$candidate" --rawfile frontendJunitXml "$frontend_report" \
-        '{runId:$runId,revision:1,commit:$commit,frontendCommit:$commit,frontendJunitXml:$frontendJunitXml}' >"$work/scoped.json"
+    jq -cn --arg runId "$run_id" --arg commit "$candidate" --arg frontendCommit "$frontend_sha" \
+        --rawfile frontendJunitXml "$frontend_report" \
+        '{runId:$runId,revision:1,commit:$commit,frontendCommit:$frontendCommit,frontendJunitXml:$frontendJunitXml}' >"$work/scoped.json"
     if [[ $route == stack ]]; then
         request 400 ci POST /api/ci/evidence "@$work/scoped.json" >/dev/null
         make_submission "$candidate"
@@ -285,6 +310,6 @@ done
 stop_server
 start_server
 stored=$(request 200 operator GET "$path/evidence")
-assert_json "$stored" '.contract.pilotCandidate.scope == "FULLSTACK" and .report.passed == true and
-    (.report.criteria | length == 6 and all(.passed))'
-printf 'Scoped pilot smoke passed: real Java and Node reports, exact candidate SHA, and fail-closed review.\n'
+assert_json "$stored" '.contract.pilotCandidate.scope == "FULLSTACK" and .contract.pilotCandidate.frontendRole == "STATUS"
+    and .report.passed == true and (.report.criteria | length == 9 and all(.passed))'
+printf 'Scoped pilot smoke passed: real Java and Node reports on a two-file candidate, exact SHA, and fail-closed review.\n'

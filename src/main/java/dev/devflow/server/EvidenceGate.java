@@ -18,6 +18,7 @@ import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.VersionedWorkflow.Conflict;
 import dev.devflow.process.VersionedWorkflow.Run;
 import dev.devflow.process.VersionedWorkflow.Status;
+import dev.devflow.proposal.FrontendPilotEdit.Role;
 
 @Service
 @Profile("server")
@@ -42,7 +43,7 @@ class EvidenceGate {
         });
     }
 
-    Entry bindPilot(UUID id, int revision, String base, String candidate, String direction) {
+    Entry bindPilot(UUID id, int revision, String base, String candidate, String direction, Role frontendRole) {
         return workflows.withWorkflow(true, (workflow, connection) -> {
             Run run = workflow.show(id);
             requireActiveReview(run, revision);
@@ -50,7 +51,16 @@ class EvidenceGate {
             if (scope == null || !java.util.Objects.equals(run.requirementsApprovedRevision(), revision)) {
                 throw new Conflict("Pilot candidate requires approved requirements in a pilot run");
             }
-            return evidence.bind(connection, AcceptanceEvidence.pilot(id, revision, base, candidate, direction, scope));
+            if (scope != Scope.BACKEND && frontendRole == null) {
+                var legacy = evidence.find(connection, id, revision);
+                // Let an existing pre-role contract replay its exact binding without weakening a new contract.
+                if (legacy.isEmpty() || legacy.get().contract().pilotCandidate() == null
+                        || legacy.get().contract().pilotCandidate().frontendRole() != null) {
+                    throw new IllegalArgumentException("Frontend and fullstack candidates require a typed frontend role");
+                }
+            }
+            return evidence.bind(connection,
+                    AcceptanceEvidence.pilot(id, revision, base, candidate, direction, scope, frontendRole));
         });
     }
 

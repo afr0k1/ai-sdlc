@@ -13,6 +13,7 @@ import dev.devflow.evidence.AcceptanceEvidence.CriterionEvidence;
 import dev.devflow.evidence.AcceptanceEvidence.Report;
 import dev.devflow.evidence.AcceptanceEvidence.Status;
 import dev.devflow.evidence.AcceptanceEvidence.TestEvidence;
+import dev.devflow.proposal.FrontendPilotEdit.Role;
 
 /** Fixed acceptance suites for the typed pilot. It does not authenticate artifact provenance. */
 public final class PilotEvidence {
@@ -28,7 +29,15 @@ public final class PilotEvidence {
             criterion("AC-4", "OrderView#filters orders by status and keeps the response order and input intact"),
             criterion("AC-5", "OrderView#shows distinct empty states for no orders and no filter matches"),
             criterion("AC-6", "OrderView#renders markup-shaped order IDs as plain text and replaces stale rows"));
+    private static final List<Criterion> FRONTEND_ACCESSIBILITY = List.of(
+            criterion("AC-7", "OrderViewAccessibility#announces no orders as a polite status without changing the message"),
+            criterion("AC-8", "OrderViewAccessibility#announces no matches as a polite status without changing the message"),
+            criterion("AC-9", "OrderViewAccessibility#restores a semantic list after an empty state"));
+    private static final List<Criterion> FRONTEND_WITH_ACCESSIBILITY = Stream.concat(
+            FRONTEND.stream(), FRONTEND_ACCESSIBILITY.stream()).toList();
     private static final List<Criterion> FULLSTACK = Stream.concat(BACKEND.stream(), FRONTEND.stream()).toList();
+    private static final List<Criterion> FULLSTACK_WITH_ACCESSIBILITY = Stream.concat(
+            BACKEND.stream(), FRONTEND_WITH_ACCESSIBILITY.stream()).toList();
 
     private PilotEvidence() {}
 
@@ -40,15 +49,24 @@ public final class PilotEvidence {
     }
 
     public static List<Criterion> criteria(Scope scope) {
+        return criteria(scope, null);
+    }
+
+    public static List<Criterion> criteria(Scope scope, Role frontendRole) {
+        if (scope == Scope.BACKEND && frontendRole != null) {
+            throw new IllegalArgumentException("A backend-only contract cannot require a frontend role");
+        }
         return switch (scope) {
             case BACKEND -> BACKEND;
-            case FRONTEND -> FRONTEND;
-            case FULLSTACK -> FULLSTACK;
+            case FRONTEND -> frontendRole == null ? FRONTEND : FRONTEND_WITH_ACCESSIBILITY;
+            case FULLSTACK -> frontendRole == null ? FULLSTACK : FULLSTACK_WITH_ACCESSIBILITY;
         };
     }
 
     public static Report evaluate(Contract contract, Scope scope, LaneInput backend, LaneInput frontend) {
-        if (!contract.criteria().equals(criteria(scope))) {
+        var candidate = contract.pilotCandidate();
+        Role frontendRole = candidate == null ? null : candidate.frontendRole();
+        if ((candidate != null && candidate.scope() != scope) || !contract.criteria().equals(criteria(scope, frontendRole))) {
             throw new IllegalArgumentException("The acceptance criteria do not match the fixed pilot scope");
         }
         boolean needsBackend = scope != Scope.FRONTEND;
@@ -61,10 +79,10 @@ public final class PilotEvidence {
 
         var results = new ArrayList<CriterionEvidence>();
         if (needsBackend) {
-            appendLane(results, BACKEND, FRONTEND, backend.junitXml(), "Backend");
+            appendLane(results, BACKEND, FRONTEND_WITH_ACCESSIBILITY, backend.junitXml(), "Backend");
         }
         if (needsFrontend) {
-            appendLane(results, FRONTEND, BACKEND, frontend.junitXml(), "Frontend");
+            appendLane(results, criteria(Scope.FRONTEND, frontendRole), BACKEND, frontend.junitXml(), "Frontend");
         }
         return new Report(contract.runId(), contract.revision(), contract.commit(),
                 results.stream().allMatch(CriterionEvidence::passed), "OPERATOR_SUPPLIED_REPORT", List.copyOf(results));
