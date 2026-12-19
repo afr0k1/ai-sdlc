@@ -8,6 +8,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class JUnitReportReaderTest {
     @Test
+    void rerunMarkersDoNotCountAsCleanPasses() {
+        var result = JUnitReportReader.read("""
+                <testsuite>
+                  <testcase classname="C" name="flaky"><flakyFailure/></testcase>
+                  <testcase classname="C" name="retry"><rerunError/><skipped/></testcase>
+                  <testcase classname="C" name="failed"><flakyError/><failure/></testcase>
+                  <testcase classname="C" name="rerunFailed"><rerunFailure/></testcase>
+                </testsuite>
+                """);
+        assertEquals(JUnitReportReader.TestStatus.AMBIGUOUS, result.get("C#flaky"));
+        assertEquals(JUnitReportReader.TestStatus.AMBIGUOUS, result.get("C#retry"));
+        assertEquals(JUnitReportReader.TestStatus.FAILED, result.get("C#failed"));
+        assertEquals(JUnitReportReader.TestStatus.AMBIGUOUS, result.get("C#rerunFailed"));
+    }
+
+    @Test
     void readsConventionalStatusesFromASingleSuite() {
         var results = JUnitReportReader.read("""
                 <?xml version="1.0" encoding="UTF-8"?>

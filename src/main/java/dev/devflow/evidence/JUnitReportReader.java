@@ -76,14 +76,23 @@ public final class JUnitReportReader {
                         if (++cases > MAX_TEST_CASES) {
                             throw new IllegalArgumentException("JUnit report exceeds 10000 test cases");
                         }
-                        caseId = requiredAttribute(reader, "classname") + "#" + requiredAttribute(reader, "name");
+                        String className = requiredAttribute(reader, "classname");
+                        if (className.contains("#")) {
+                            throw invalidStructure();
+                        }
+                        caseId = className + "#" + requiredAttribute(reader, "name");
                         status = TestStatus.PASSED;
                     } else if (parent == Element.CASE) {
                         switch (reader.getLocalName()) {
                             case "failure", "error" -> status = TestStatus.FAILED;
                             case "skipped" -> {
-                                if (status != TestStatus.FAILED) {
+                                if (status == TestStatus.PASSED) {
                                     status = TestStatus.SKIPPED;
+                                }
+                            }
+                            case "flakyFailure", "flakyError", "rerunFailure", "rerunError" -> {
+                                if (status != TestStatus.FAILED) {
+                                    status = TestStatus.AMBIGUOUS;
                                 }
                             }
                             default -> { }
@@ -117,7 +126,7 @@ public final class JUnitReportReader {
             throw invalidStructure();
         }
         if ((tag.equals("testsuites") || tag.equals("testsuite") || tag.equals("testcase")
-                || (parent == Element.CASE && (tag.equals("failure") || tag.equals("error") || tag.equals("skipped"))))
+                || (parent == Element.CASE && outcomeTag(tag)))
                 && !unqualified(reader.getNamespaceURI())) {
             throw invalidStructure();
         }
@@ -141,6 +150,13 @@ public final class JUnitReportReader {
                 yield Element.CASE;
             }
             default -> Element.OTHER;
+        };
+    }
+
+    private static boolean outcomeTag(String tag) {
+        return switch (tag) {
+            case "failure", "error", "skipped", "flakyFailure", "flakyError", "rerunFailure", "rerunError" -> true;
+            default -> false;
         };
     }
 
