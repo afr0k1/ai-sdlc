@@ -106,7 +106,11 @@ jq -e '
 jq -e --arg sha "$base" '.baseCommit == $sha and .direction == "ASC"' "$tmp/proposal.json" >/dev/null
 
 printf 'Testing the ascending candidate...\n'
-without_credentials bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
+scopes=()
+if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
+    scopes+=(--with-frontend)
+fi
+without_credentials bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass" "${scopes[@]}"
 [[ $(cat "$tmp/pass/commit.txt") != "$base" && $(cat "$tmp/pass/base-commit.txt") == "$base" ]]
 grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/pass/proposal.diff"
 

@@ -62,7 +62,8 @@ class WorkflowController {
     record DecideRun(int revision, DecisionKind decision, String commit) {}
     record BindEvidence(int revision, String commit, List<Criterion> criteria) {}
     record BindPilotCandidate(int revision, String baseCommit, String candidateCommit, String direction) {}
-    record SubmitEvidence(UUID runId, int revision, String commit, String junitXml) {}
+    record SubmitEvidence(UUID runId, int revision, String commit, String junitXml,
+                          String frontendCommit, String frontendJunitXml) {}
 
     @GetMapping("/health")
     Map<String, String> health() {
@@ -192,7 +193,8 @@ class WorkflowController {
     @PostMapping(PilotAuthentication.CI_PATH)
     Entry submitEvidence(HttpServletRequest request, @RequestBody SubmitEvidence body) {
         PilotAuthentication.requireCi(request);
-        return evidence.submit(body.runId(), body.revision(), body.commit(), body.junitXml());
+        return evidence.submit(body.runId(), body.revision(), body.commit(), body.junitXml(),
+                body.frontendCommit(), body.frontendJunitXml());
     }
 
     record PublishDraft(int revision, String commit) {}

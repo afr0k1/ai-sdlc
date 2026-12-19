@@ -3,8 +3,8 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-if [[ $# != 3 || ! $1 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || ! -f $2 || -e $3 || -L $3 ]]; then
-    printf 'Usage: %s FULL_HEAD_SHA PROPOSAL_JSON NEW_OUTPUT_DIR\n' "$0" >&2
+if [[ ( $# != 3 && ( $# != 4 || $4 != --with-frontend ) ) || ! $1 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || ! -f $2 || -e $3 || -L $3 ]]; then
+    printf 'Usage: %s FULL_HEAD_SHA PROPOSAL_JSON NEW_OUTPUT_DIR [--with-frontend]\n' "$0" >&2
     exit 2
 fi
 base_sha=$1
@@ -58,5 +58,8 @@ bash "$checkout/scripts/run-pilot-tests.sh" --sorting-contract "$candidate" "$ou
 if [[ -f $output/commit.txt && $(cat "$output/commit.txt") == "$candidate" ]]; then
     printf '%s\n' "$base_sha" >"$output/base-commit.txt"
     git -C "$checkout" diff "$base_sha" "$candidate" -- "$target" >"$output/proposal.diff"
+fi
+if [[ $result == 0 && ${4:-} == --with-frontend ]]; then
+    bash "$checkout/scripts/run-frontend-pilot-tests.sh" "$candidate" "$output/frontend"
 fi
 exit "$result"

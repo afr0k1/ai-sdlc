@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import dev.devflow.evidence.PilotEvidence.Scope;
 import dev.devflow.evidence.PostgresEvidenceStore;
 import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.VersionedWorkflow.Conflict;
@@ -36,18 +37,18 @@ class DraftPublicationGate {
     Plan plan(UUID id) {
         return workflows.withWorkflow(false, (workflow, connection) -> {
             var run = workflow.show(id);
-            if (!EvidenceGate.isPilot(run.process()) || !run.evidenceRequired()
+            if (EvidenceGate.pilotScope(run.process()) != Scope.BACKEND || !run.evidenceRequired()
                     || run.status() != Status.SIMULATION_COMPLETE
                     || !Objects.equals(run.requirementsApprovedRevision(), run.revision())
                     || !Objects.equals(run.reviewApprovedRevision(), run.revision())) {
-                throw new Conflict("A completed pilot with approved requirements and review is required");
+                throw new Conflict("A completed backend pilot with approved requirements and review is required");
             }
             var entry = evidence.find(connection, id, run.revision())
                     .orElseThrow(() -> new Conflict("Test evidence is missing"));
             var contract = entry.contract();
             var report = entry.report();
             var candidate = contract.pilotCandidate();
-            if (candidate == null || report == null || !report.passed() || !"CI_TOKEN".equals(report.origin())
+            if (candidate == null || candidate.scope() != Scope.BACKEND || report == null || !report.passed() || !"CI_TOKEN".equals(report.origin())
                     || !id.equals(contract.runId()) || !id.equals(report.runId())
                     || report.revision() != run.revision() || contract.revision() != run.revision()
                     || !contract.commit().equals(report.commit())) {
