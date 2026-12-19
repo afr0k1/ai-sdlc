@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Exercises the real Spring AI adapter with a local Ollama protocol fixture.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+jar="$root/build/libs/devflow-0.1.0-SNAPSHOT.jar"
+base=$(git -C "$root" rev-parse --verify HEAD)
+tmp=$(mktemp -d)
+pid=
+cleanup() {
+    if [[ -n $pid ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+git -C "$root" show "$base:examples/order-filter/src/OrderFilter.java" >"$tmp/source.java"
+cat >"$tmp/model.py" <<'PY'
+import json
+import pathlib
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/api/chat":
+            self.send_error(404)
+            return
+        query = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = " ".join(entry.get("content", "") for entry in query.get("messages", []))
+        if "Ascending order ID" not in messages or "OrderFilter" not in messages or query.get("tools"):
+            self.send_error(400)
+            return
+        response = json.dumps({
+            "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
+            "message": {"role": "assistant", "content": json.dumps({"direction": "ASC"})},
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+pathlib.Path(sys.argv[1]).write_text(str(server.server_port), encoding="utf-8")
+server.serve_forever()
+PY
+python3 "$tmp/model.py" "$tmp/port" >"$tmp/model.log" 2>&1 &
+pid=$!
+for ((i=0;i<50;i++)); do
+    if [[ -s $tmp/port ]]; then break; fi
+    kill -0 "$pid"
+    sleep 0.1
+done
+[[ -s $tmp/port ]]
+java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
+    "--task=Ascending order ID; preserve ownership and status filtering" \
+    "--out=$tmp/proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"
+jq -e --arg sha "$base" '.baseCommit == $sha and .direction == "ASC"' "$tmp/proposal.json" >/dev/null
+
+bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
+[[ $(cat "$tmp/pass/commit.txt") != "$base" && $(cat "$tmp/pass/base-commit.txt") == "$base" ]]
+grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/pass/proposal.diff"
+
+# A different but structurally valid choice must fail the fixed, independent sorting contract.
+jq '.direction = "DESC"' "$tmp/proposal.json" >"$tmp/descending.json"
+rc=0
+bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/descending.json" "$tmp/fail" || rc=$?
+[[ $rc == 1 ]]
+
+python3 - "$tmp/pass/TEST-junit-jupiter.xml" "$tmp/fail/TEST-junit-jupiter.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+for filename, sorting_should_fail in zip(sys.argv[1:], (False, True)):
+    cases = {case.get("name"): case for case in ET.parse(filename).getroot().iter("testcase")}
+    assert len(cases) == 3, cases
+    assert "filtersByOwnerAndStatus()" in cases and "clearingStatusStillLimitsToOwner()" in cases, cases
+    failed = {name for name, case in cases.items() if case.find("failure") is not None or case.find("error") is not None}
+    assert failed == ({"sortsFilteredOrdersById()"} if sorting_should_fail else set()), failed
+PY
+printf 'Proposal smoke passed: structured Ollama response, exact candidate commit, and independent ASC/DESC verification.\n'
