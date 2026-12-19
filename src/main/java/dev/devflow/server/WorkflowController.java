@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import dev.devflow.evidence.AcceptanceEvidence.Contract;
+import dev.devflow.evidence.AcceptanceEvidence.Criterion;
+import dev.devflow.evidence.PostgresEvidenceStore.Entry;
 import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.PostgresJobQueue;
 import dev.devflow.process.VersionedWorkflow.*;
@@ -30,8 +34,11 @@ class WorkflowController {
     private final Clock clock;
     private final PostgresJobQueue queue;
     private final String operator;
+    private final EvidenceGate evidence;
+    private final PilotAuthentication authentication;
 
     WorkflowController(PostgresWorkflowStore store, Clock clock, PostgresJobQueue queue,
+                       EvidenceGate evidence, PilotAuthentication authentication,
                        @Value("${devflow.api.operator}") String operator) {
         if (!operator.matches("[A-Za-z0-9_.-]{1,80}")) {
             throw new IllegalArgumentException("Invalid DEVFLOW_OPERATOR");
@@ -40,12 +47,16 @@ class WorkflowController {
         this.clock = clock;
         this.queue = queue;
         this.operator = operator;
+        this.evidence = evidence;
+        this.authentication = authentication;
     }
 
     record PublishTemplate(String process, int version, List<Step> steps) {}
     record StartRun(String process, String request) {}
     record ReviseRun(int revision, String request) {}
-    record DecideRun(int revision, DecisionKind decision) {}
+    record DecideRun(int revision, DecisionKind decision, String commit) {}
+    record BindEvidence(int revision, String commit, List<Criterion> criteria) {}
+    record SubmitEvidence(UUID runId, int revision, String commit, String junitXml) {}
 
     @GetMapping("/health")
     Map<String, String> health() {
@@ -66,7 +77,7 @@ class WorkflowController {
     ResponseEntity<Run> start(@RequestBody StartRun body) {
         validateProcess(body.process());
         String request = validateRequest(body.request());
-        Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection, flow.start(body.process(), request)));
+        Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection, flow.start(body.process(), request, authentication.requiresEvidenceForNewRuns())));
         return ResponseEntity.created(URI.create("/api/runs/" + run.id())).body(run);
     }
 
@@ -91,14 +102,34 @@ class WorkflowController {
         }
         return store.withWorkflow(true, (flow, connection) -> {
             Run current = flow.show(id);
+            String reviewedCommit = null;
             if (body.decision() == DecisionKind.APPROVE_REVIEW && body.revision() == current.revision()
-                    && current.status() == Status.WAITING_REVIEW
-                    && queue.find(connection, id, current.revision())
-                            .filter(job -> job.status() == PostgresJobQueue.Status.SUCCEEDED).isEmpty()) {
-                throw new Conflict("Review preparation has not succeeded for this revision");
+                    && current.status() == Status.WAITING_REVIEW) {
+                if (queue.find(connection, id, current.revision())
+                        .filter(job -> job.status() == PostgresJobQueue.Status.SUCCEEDED).isEmpty()) {
+                    throw new Conflict("Review preparation has not succeeded for this revision");
+                }
+                reviewedCommit = evidence.requirePassingEvidence(connection, current, body.commit());
             }
-            return enqueueReview(connection, flow.decide(id, body.revision(), body.decision(), operator, clock.instant()));
+            return enqueueReview(connection, flow.decide(id, body.revision(), body.decision(),
+                    operator, clock.instant(), reviewedCommit));
         });
+    }
+
+    @PostMapping("/api/runs/{id}/evidence-contract")
+    Entry bindEvidence(@PathVariable("id") UUID id, @RequestBody BindEvidence body) {
+        return evidence.bind(new Contract(id, body.revision(), body.commit(), body.criteria()));
+    }
+
+    @GetMapping("/api/runs/{id}/evidence")
+    ResponseEntity<Entry> showEvidence(@PathVariable("id") UUID id) {
+        return evidence.view(id).map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @PostMapping(PilotAuthentication.CI_PATH)
+    Entry submitEvidence(HttpServletRequest request, @RequestBody SubmitEvidence body) {
+        PilotAuthentication.requireCi(request);
+        return evidence.submit(body.runId(), body.revision(), body.commit(), body.junitXml());
     }
 
     @GetMapping("/api/runs/{id}/jobs")

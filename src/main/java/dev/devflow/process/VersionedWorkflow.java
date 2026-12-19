@@ -40,15 +40,22 @@ public final class VersionedWorkflow {
 
     public record Run(UUID id, String process, int version, int revision, String request,
                       Status status, List<Step> executed, Integer requirementsApprovedRevision,
-                      Integer reviewApprovedRevision) {
+                      Integer reviewApprovedRevision, boolean evidenceRequired) {
         public Run {
             executed = List.copyOf(executed);
+        }
+
+        public Run(UUID id, String process, int version, int revision, String request,
+                   Status status, List<Step> executed, Integer requirementsApprovedRevision,
+                   Integer reviewApprovedRevision) {
+            this(id, process, version, revision, request, status, executed,
+                    requirementsApprovedRevision, reviewApprovedRevision, false);
         }
     }
 
     public enum DecisionKind { APPROVE_REQUIREMENTS, APPROVE_REVIEW }
 
-    public record Decision(UUID runId, int revision, DecisionKind decision, String operator, Instant at) {}
+    public record Decision(UUID runId, int revision, DecisionKind decision, String operator, Instant at, String commit) {}
 
     public static final class Conflict extends IllegalArgumentException {
         public Conflict(String message) { super(message); }
@@ -99,11 +106,15 @@ public final class VersionedWorkflow {
     }
 
     public Run start(String process, String request) {
+        return start(process, request, false);
+    }
+
+    public Run start(String process, String request, boolean evidenceRequired) {
         var template = state.templates().values().stream().filter(p -> p.process().equals(process))
                 .max(java.util.Comparator.comparingInt(Template::version))
                 .orElseThrow(() -> new NotFound("No published process: " + process));
         var run = new Run(UUID.randomUUID(), process, template.version(), 1, nonBlank(request),
-                Status.WAITING_REQUIREMENTS, List.of(), null, null);
+                Status.WAITING_REQUIREMENTS, List.of(), null, null, evidenceRequired);
         return save(advance(run));
     }
 
@@ -122,7 +133,7 @@ public final class VersionedWorkflow {
             throw new Conflict("A completed run cannot be revised");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision() + 1,
-                nonBlank(request), Status.WAITING_REQUIREMENTS, List.of(), null, null)));
+                nonBlank(request), Status.WAITING_REQUIREMENTS, List.of(), null, null, run.evidenceRequired())));
     }
 
     public Run approve(UUID id, int expectedRevision) {
@@ -132,27 +143,39 @@ public final class VersionedWorkflow {
             throw new Conflict("Run is not waiting for requirements approval");
         }
         return save(advance(new Run(id, run.process(), run.version(), run.revision(), run.request(),
-                run.status(), run.executed(), run.revision(), null)));
+                run.status(), run.executed(), run.revision(), null, run.evidenceRequired())));
     }
 
     public Run review(UUID id, int expectedRevision) {
+        return review(id, expectedRevision, null);
+    }
+
+    private Run review(UUID id, int expectedRevision, String commit) {
         var run = show(id);
         requireRevision(run, expectedRevision);
         if (run.status() != Status.WAITING_REVIEW) {
             throw new Conflict("Run is not waiting for review");
         }
+        if (run.evidenceRequired() && (commit == null || !commit.matches("[a-f0-9]{40}(?:[a-f0-9]{24})?"))) {
+            throw new Conflict("Review requires the verified commit");
+        }
         return save(advance(new Run(id, run.process(), run.version(), run.revision(), run.request(),
-                run.status(), run.executed(), run.requirementsApprovedRevision(), run.revision())));
+                run.status(), run.executed(), run.requirementsApprovedRevision(), run.revision(), run.evidenceRequired())));
     }
 
     public Run decide(UUID id, int expectedRevision, DecisionKind decision, String operator, Instant at) {
+        return decide(id, expectedRevision, decision, operator, at, null);
+    }
+
+    public Run decide(UUID id, int expectedRevision, DecisionKind decision, String operator, Instant at, String commit) {
         nonBlank(operator);
         java.util.Objects.requireNonNull(at);
         Run run = switch (decision) {
             case APPROVE_REQUIREMENTS -> approve(id, expectedRevision);
-            case APPROVE_REVIEW -> review(id, expectedRevision);
+            case APPROVE_REVIEW -> review(id, expectedRevision, commit);
         };
-        state.decisions().add(new Decision(id, expectedRevision, decision, operator, at));
+        state.decisions().add(new Decision(id, expectedRevision, decision, operator, at,
+                decision == DecisionKind.APPROVE_REVIEW ? commit : null));
         return run;
     }
 
@@ -185,7 +208,7 @@ public final class VersionedWorkflow {
             executed.add(step);
         }
         return new Run(run.id(), run.process(), run.version(), run.revision(), run.request(), status,
-                executed, run.requirementsApprovedRevision(), run.reviewApprovedRevision());
+                executed, run.requirementsApprovedRevision(), run.reviewApprovedRevision(), run.evidenceRequired());
     }
 
     private Run save(Run run) {
