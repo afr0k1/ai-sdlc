@@ -112,10 +112,10 @@ class Fixture(BaseHTTPRequestHandler):
                 if not all(source in prompt for source in ("orders/api", "orders/access")):
                     raise ValueError("Expected retrieved orders notes in model prompt")
                 if "SMOKE_UNSUPPORTED" in prompt:
-                    source_ids = ["orders/nonexistent"]
+                    source_ids = ["[orders/nonexistent]"]
                     criterion = "Unsupported criterion"
                 elif "SMOKE_SUPPORTED" in prompt:
-                    source_ids = ["orders/api", "request"]
+                    source_ids = ["[orders/api]", " request "]
                     criterion = "Only show the customer's own orders"
                 else:
                     raise ValueError("Unexpected requirements request")
