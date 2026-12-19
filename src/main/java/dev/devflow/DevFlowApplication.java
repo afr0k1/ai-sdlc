@@ -41,6 +41,14 @@ public class DevFlowApplication {
             FlowCli.main(args);
             return;
         }
+        if (java.util.Arrays.asList(args).contains("--pilot-propose")) {
+            try (var context = SpringApplication.run(DevFlowApplication.class, args)) {
+                if (!context.isActive()) {
+                    throw new IllegalStateException("Pilot model context did not start");
+                }
+            }
+            return;
+        }
         SpringApplication.run(DevFlowApplication.class, args);
     }
 

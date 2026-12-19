@@ -25,11 +25,43 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class Handler(BaseHTTPRequestHandler):
+    def read_payload(self):
+        cap = 65_536
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            data = bytearray()
+            while True:
+                line = self.rfile.readline(128)
+                if not line.endswith(b"\r\n"):
+                    raise ValueError("Invalid chunk header")
+                length = int(line.split(b";", 1)[0], 16)
+                if length < 0 or len(data) + length > cap:
+                    raise ValueError("Request too large")
+                if length == 0:
+                    while True:
+                        trailer = self.rfile.readline(4096)
+                        if trailer == b"\r\n":
+                            return bytes(data)
+                        if not trailer.endswith(b"\r\n"):
+                            raise ValueError("Invalid chunk trailer")
+                chunk = self.rfile.read(length)
+                if len(chunk) != length or self.rfile.read(2) != b"\r\n":
+                    raise ValueError("Invalid chunk data")
+                data.extend(chunk)
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 1 or length > cap:
+            raise ValueError("Invalid request length")
+        return self.rfile.read(length)
+
     def do_POST(self):
         if self.path != "/api/chat":
             self.send_error(404)
             return
-        query = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.connection.settimeout(5)
+        try:
+            query = json.loads(self.read_payload())
+        except (ValueError, OSError):
+            self.send_error(400)
+            return
         pathlib.Path(sys.argv[2]).write_text(json.dumps(query, ensure_ascii=False), encoding="utf-8")
         response = json.dumps({
             "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
@@ -53,9 +85,13 @@ for ((i=0;i<50;i++)); do
     sleep 0.1
 done
 [[ -s $tmp/port ]]
+printf 'Requesting proposal from local Ollama fixture...\n'
 if ! SPRING_AI_RETRY_MAX_ATTEMPTS=1 timeout --kill-after=5s 45s java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
     "--task=Ascending order ID; preserve ownership and status filtering" \
     "--out=$tmp/proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"; then
+    if [[ -s $tmp/proposal.json ]]; then
+        printf 'The proposal was written but its process did not exit successfully.\n' >&2
+    fi
     cat "$tmp/model.log" >&2
     exit 1
 fi
@@ -65,12 +101,14 @@ jq -e '
 ' "$tmp/model-request.json" >/dev/null
 jq -e --arg sha "$base" '.baseCommit == $sha and .direction == "ASC"' "$tmp/proposal.json" >/dev/null
 
+printf 'Testing the ascending candidate...\n'
 bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
 [[ $(cat "$tmp/pass/commit.txt") != "$base" && $(cat "$tmp/pass/base-commit.txt") == "$base" ]]
 grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/pass/proposal.diff"
 
 # A different but structurally valid choice must fail the fixed, independent sorting contract.
 jq '.direction = "DESC"' "$tmp/proposal.json" >"$tmp/descending.json"
+printf 'Testing that the descending candidate is rejected...\n'
 rc=0
 bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/descending.json" "$tmp/fail" || rc=$?
 [[ $rc == 1 ]]
