@@ -28,6 +28,7 @@ import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.PostgresJobQueue;
 import dev.devflow.process.VersionedWorkflow.*;
 import dev.devflow.publication.GitHubDraftPublisher;
+import dev.devflow.proposal.FrontendPilotEdit.Role;
 
 @RestController
 @Profile("server")
@@ -61,7 +62,8 @@ class WorkflowController {
     record ReviseRun(int revision, String request) {}
     record DecideRun(int revision, DecisionKind decision, String commit) {}
     record BindEvidence(int revision, String commit, List<Criterion> criteria) {}
-    record BindPilotCandidate(int revision, String baseCommit, String candidateCommit, String direction) {}
+    record BindPilotCandidate(int revision, String baseCommit, String candidateCommit, String direction,
+                              Role frontendRole) {}
     record SubmitEvidence(UUID runId, int revision, String commit, String junitXml,
                           String frontendCommit, String frontendJunitXml) {}
 
@@ -182,7 +184,8 @@ class WorkflowController {
 
     @PostMapping("/api/runs/{id}/pilot-candidate")
     Entry bindPilotCandidate(@PathVariable("id") UUID id, @RequestBody BindPilotCandidate body) {
-        return evidence.bindPilot(id, body.revision(), body.baseCommit(), body.candidateCommit(), body.direction());
+        return evidence.bindPilot(id, body.revision(), body.baseCommit(), body.candidateCommit(),
+                body.direction(), body.frontendRole());
     }
 
     @GetMapping("/api/runs/{id}/evidence")

@@ -108,11 +108,7 @@ jq -e '
 jq -e --arg sha "$base" '.baseCommit == $sha and .direction == "ASC"' "$tmp/proposal.json" >/dev/null
 
 printf 'Testing the ascending candidate...\n'
-scopes=()
-if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
-    scopes+=(--with-frontend)
-fi
-without_credentials bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass" "${scopes[@]}"
+without_credentials bash "$root/scripts/test-pilot-proposal.sh" "$base" "$tmp/proposal.json" "$tmp/pass"
 [[ $(cat "$tmp/pass/commit.txt") != "$base" && $(cat "$tmp/pass/base-commit.txt") == "$base" ]]
 grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/pass/proposal.diff"
 
@@ -136,11 +132,7 @@ for filename, sorting_should_fail in zip(sys.argv[1:], (False, True)):
 PY
 printf 'Proposal smoke passed: structured Ollama response, exact candidate commit, and independent ASC/DESC verification.\n'
 
-if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
-    bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass"
-fi
-
-if [[ ${DEVFLOW_VERIFY_FRONTEND_PROPOSAL:-false} == true ]]; then
+if [[ ${DEVFLOW_VERIFY_FRONTEND_PROPOSAL:-false} == true || ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
     git -C "$root" show "$base:examples/order-view/src/order-view.mjs" >"$tmp/source.mjs"
     printf 'Requesting frontend proposal from the local Ollama fixture...\n'
     SPRING_AI_RETRY_MAX_ATTEMPTS=1 without_credentials timeout --kill-after=5s 45s java -jar "$jar" \
@@ -176,4 +168,41 @@ for filename, reject in zip(sys.argv[1:], (False, True)):
     assert failures == expected, failures
 PYTHON
     printf 'Frontend proposal smoke passed: exact candidate, trusted Node tests, and STATUS/ALERT discrimination.\n'
+fi
+
+
+if [[ ${DEVFLOW_VERIFY_FRONTEND_PROPOSAL:-false} == true || ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
+    printf 'Testing both scoped proposals on one fullstack candidate...\n'
+    without_credentials bash "$root/scripts/test-pilot-proposal.sh" --fullstack \
+        "$base" "$tmp/proposal.json" "$tmp/frontend-proposal.json" "$tmp/fullstack-pass"
+    fullstack=$(cat "$tmp/fullstack-pass/commit.txt")
+    [[ $fullstack != "$base" && $fullstack != "$(cat "$tmp/pass/commit.txt")" &&
+       $fullstack != "$(cat "$tmp/frontend-pass/commit.txt")" &&
+       $fullstack == "$(cat "$tmp/fullstack-pass/backend-commit.txt")" &&
+       $fullstack == "$(cat "$tmp/fullstack-pass/frontend-commit.txt")" &&
+       $(cat "$tmp/fullstack-pass/base-commit.txt") == "$base" ]]
+    grep -q -F '.sorted(java.util.Comparator.comparing(Order::id))' "$tmp/fullstack-pass/proposal.diff"
+    grep -q -F 'message.setAttribute("role", "status");' "$tmp/fullstack-pass/proposal.diff"
+
+    python3 - "$tmp/pass/TEST-junit-jupiter.xml" "$tmp/fullstack-pass/TEST-junit-jupiter.xml" \
+        "$tmp/frontend-pass/frontend-junit.xml" "$tmp/fullstack-pass/frontend-junit.xml" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+
+def passed_cases(filename, count):
+    cases = list(ET.parse(filename).getroot().iter("testcase"))
+    assert len(cases) == count, (filename, len(cases))
+    assert all(not any(c.find(tag) is not None for tag in ("error", "failure", "skipped")) for c in cases), filename
+    keys = {(c.get("classname"), c.get("name")) for c in cases}
+    assert len(keys) == count and all(name and clazz for clazz, name in keys), filename
+    return keys
+
+assert passed_cases(sys.argv[1], 3) == passed_cases(sys.argv[2], 3)
+assert passed_cases(sys.argv[3], 6) == passed_cases(sys.argv[4], 6)
+PYTHON
+    printf 'Fullstack proposal smoke passed: exact same SHA for independent Java and Node tests.\n'
+fi
+
+if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
+    bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" "$tmp/fullstack-pass"
 fi
