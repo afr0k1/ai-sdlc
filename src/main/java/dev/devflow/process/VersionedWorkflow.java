@@ -40,9 +40,10 @@ public final class VersionedWorkflow {
 
     public record Run(UUID id, String process, int version, int revision, String request,
                       Status status, List<Step> executed, Integer requirementsApprovedRevision,
-                      Integer reviewApprovedRevision, boolean evidenceRequired) {
+                      Integer reviewApprovedRevision, Boolean evidenceRequired) {
         public Run {
             executed = List.copyOf(executed);
+            evidenceRequired = Boolean.TRUE.equals(evidenceRequired);
         }
 
         public Run(UUID id, String process, int version, int revision, String request,
