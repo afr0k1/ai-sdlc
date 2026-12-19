@@ -18,7 +18,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 without_credentials() {
-    env -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD "$@"
+    env -u DEVFLOW_GITHUB_TOKEN -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD "$@"
 }
 git -C "$root" show "$base:examples/order-filter/src/OrderFilter.java" >"$tmp/source.java"
 cat >"$tmp/model.py" <<'PY'
@@ -80,7 +80,7 @@ server = HTTPServer(("127.0.0.1", 0), Handler)
 pathlib.Path(sys.argv[1]).write_text(str(server.server_port), encoding="utf-8")
 server.serve_forever()
 PY
-env -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD \
+env -u DEVFLOW_GITHUB_TOKEN -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD \
     python3 "$tmp/model.py" "$tmp/port" "$tmp/model-request.json" >"$tmp/model.log" 2>&1 &
 pid=$!
 for ((i=0;i<50;i++)); do

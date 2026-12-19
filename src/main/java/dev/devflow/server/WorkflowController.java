@@ -26,6 +26,7 @@ import dev.devflow.evidence.PostgresEvidenceStore.Entry;
 import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.PostgresJobQueue;
 import dev.devflow.process.VersionedWorkflow.*;
+import dev.devflow.publication.GitHubDraftPublisher;
 
 @RestController
 @Profile("server")
@@ -36,9 +37,10 @@ class WorkflowController {
     private final String operator;
     private final EvidenceGate evidence;
     private final PilotAuthentication authentication;
+    private final DraftPublicationGate publication;
 
     WorkflowController(PostgresWorkflowStore store, Clock clock, PostgresJobQueue queue,
-                       EvidenceGate evidence, PilotAuthentication authentication,
+                       EvidenceGate evidence, PilotAuthentication authentication, DraftPublicationGate publication,
                        @Value("${devflow.api.operator}") String operator) {
         if (!operator.matches("[A-Za-z0-9_.-]{1,80}")) {
             throw new IllegalArgumentException("Invalid DEVFLOW_OPERATOR");
@@ -49,6 +51,7 @@ class WorkflowController {
         this.operator = operator;
         this.evidence = evidence;
         this.authentication = authentication;
+        this.publication = publication;
     }
 
     record PublishTemplate(String process, int version, List<Step> steps) {}
@@ -141,6 +144,19 @@ class WorkflowController {
         return evidence.submit(body.runId(), body.revision(), body.commit(), body.junitXml());
     }
 
+    record PublishDraft(int revision, String commit) {}
+
+    @GetMapping("/api/runs/{id}/draft-pr")
+    DraftPublicationGate.Plan draftPlan(@PathVariable("id") UUID id) {
+        return publication.plan(id);
+    }
+
+    @PostMapping("/api/runs/{id}/draft-pr")
+    GitHubDraftPublisher.Draft publishDraft(@PathVariable("id") UUID id, @RequestBody PublishDraft body) {
+        checkRevision(body.revision());
+        return publication.publish(id, body.revision(), body.commit());
+    }
+
     @GetMapping("/api/runs/{id}/jobs")
     ResponseEntity<PostgresJobQueue.Job> reviewJob(@PathVariable("id") UUID id) {
         return store.withWorkflow(false, (flow, connection) ->
@@ -158,6 +174,16 @@ class WorkflowController {
     @GetMapping("/api/runs/{id}/decisions")
     List<Decision> decisions(@PathVariable("id") UUID id) {
         return store.apply(false, flow -> flow.decisions(id));
+    }
+
+    @ExceptionHandler(GitHubDraftPublisher.Rejection.class)
+    ResponseEntity<Map<String, String>> githubRejected(GitHubDraftPublisher.Rejection error) {
+        return error(HttpStatus.CONFLICT, error.getMessage());
+    }
+
+    @ExceptionHandler(GitHubDraftPublisher.RemoteFailure.class)
+    ResponseEntity<Map<String, String>> githubUnavailable(GitHubDraftPublisher.RemoteFailure error) {
+        return error(HttpStatus.BAD_GATEWAY, error.getMessage());
     }
 
     @ExceptionHandler(Conflict.class)
