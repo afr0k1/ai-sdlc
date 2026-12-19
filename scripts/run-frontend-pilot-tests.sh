@@ -8,8 +8,13 @@ if [[ $# == 1 && $1 == --pull-image ]]; then
     # Provision the pinned toolchain separately; running tests never pulls.
     exec docker pull "$image"
 fi
+accessibility=false
+if [[ ${1:-} == --accessibility-contract ]]; then
+    accessibility=true
+    shift
+fi
 if [[ $# != 2 || ! $1 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ || -z $2 || -e $2 || -L $2 ]]; then
-    printf 'Usage: %s FULL_HEAD_SHA NEW_OUTPUT_DIRECTORY\n' "$0" >&2
+    printf 'Usage: %s [--accessibility-contract] FULL_HEAD_SHA NEW_OUTPUT_DIRECTORY\n' "$0" >&2
     exit 2
 fi
 expected=$1
@@ -33,7 +38,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -m 755 -- "$scratch/in" "$scratch/in/src" "$scratch/in/test"
-for path in examples/order-view/src/order-view.mjs examples/order-view/test/order-view.test.mjs; do
+paths=(examples/order-view/src/order-view.mjs examples/order-view/test/order-view.test.mjs)
+if $accessibility; then
+    paths+=(examples/order-view/test/order-view-accessibility.test.mjs)
+fi
+for path in "${paths[@]}"; do
     entry=$(git -C "$root" ls-tree "$expected" -- "$path")
     if [[ $entry != '100644 blob '* ]]; then
         printf 'The pinned fixture is missing or is not a regular Git file: %s\n' "$path" >&2
@@ -56,8 +65,8 @@ timeout --signal=TERM --kill-after=5s 90s docker run --rm --name "$container" --
     --mount "type=bind,src=$scratch/in,dst=/in,readonly" \
     --entrypoint /bin/sh "$image" -euc '
         node --check /in/src/order-view.mjs
-        node --check /in/test/order-view.test.mjs
-        exec node --test --test-concurrency=1 --test-timeout=20000 --test-reporter=junit /in/test/order-view.test.mjs
+        for path in /in/test/*.test.mjs; do node --check "$path"; done
+        exec node --test --test-concurrency=1 --test-timeout=20000 --test-reporter=junit /in/test/*.test.mjs
     ' | head -c 1000001 >"$report"
 pipeline=("${PIPESTATUS[@]}")
 set -e

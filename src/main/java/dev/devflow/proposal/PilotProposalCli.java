@@ -24,14 +24,7 @@ public final class PilotProposalCli {
 
     public static void propose(String[] args, ChatModel model, String localModelUrl) {
         var options = readOptions(args, "--pilot-propose", Set.of("base-commit", "source", "task", "out"), true);
-        URI endpoint = URI.create(localModelUrl);
-        if (!"http".equals(endpoint.getScheme()) || endpoint.getUserInfo() != null
-                || !Set.of("127.0.0.1", "[::1]").contains(endpoint.getHost() == null ? "" : endpoint.getHost())
-                || endpoint.getPort() < 1 || endpoint.getPort() > 65535
-                || !(endpoint.getPath().isEmpty() || endpoint.getPath().equals("/"))
-                || endpoint.getQuery() != null || endpoint.getFragment() != null) {
-            throw new IllegalArgumentException("The pilot developer requires an explicit HTTP loopback Ollama URL");
-        }
+        requireLoopback(localModelUrl);
         try {
             var proposal = new PilotDeveloper(model).propose(options.get("base-commit"),
                     read(options.get("source"), 25_000), options.get("task"));
@@ -60,7 +53,25 @@ public final class PilotProposalCli {
         return 2;
     }
 
-    private static Map<String, String> readOptions(String[] args, String mode, Set<String> required,
+    static void requireLoopback(String localModelUrl) {
+        URI endpoint = null;
+        if (localModelUrl != null) {
+            try {
+                endpoint = new URI(localModelUrl);
+            } catch (java.net.URISyntaxException invalid) {
+                // Refuse malformed URLs without exposing the supplied value.
+            }
+        }
+        if (endpoint == null || !"http".equals(endpoint.getScheme()) || endpoint.getUserInfo() != null
+                || !Set.of("127.0.0.1", "[::1]").contains(endpoint.getHost() == null ? "" : endpoint.getHost())
+                || endpoint.getPort() < 1 || endpoint.getPort() > 65535
+                || !(endpoint.getPath().isEmpty() || endpoint.getPath().equals("/"))
+                || endpoint.getQuery() != null || endpoint.getFragment() != null) {
+            throw new IllegalArgumentException("The pilot developer requires an explicit HTTP loopback Ollama URL");
+        }
+    }
+
+    static Map<String, String> readOptions(String[] args, String mode, Set<String> required,
                                                     boolean allowLoopbackConfig) {
         Map<String, String> options = new HashMap<>();
         boolean seen = false;
@@ -84,7 +95,7 @@ public final class PilotProposalCli {
         return options;
     }
 
-    private static String read(String path, int maxBytes) throws IOException {
+    static String read(String path, int maxBytes) throws IOException {
         try (var input = Files.newInputStream(Path.of(path))) {
             byte[] data = input.readNBytes(maxBytes + 1);
             if (data.length > maxBytes) {
