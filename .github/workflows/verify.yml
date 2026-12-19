@@ -36,6 +36,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: ./gradlew --no-daemon clean check bootJar
+        env:
+          DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
+          DEVFLOW_DB_USER: devflow_ci
+          DEVFLOW_DB_PASSWORD: local-ci-password
       - run: bash scripts/smoke-versioned-flow.sh
       - run: bash scripts/smoke-server.sh
         env:

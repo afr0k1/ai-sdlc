@@ -2,6 +2,8 @@ package dev.devflow.server;
 
 import java.net.URI;
 import java.time.Clock;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import dev.devflow.process.PostgresWorkflowStore;
+import dev.devflow.process.PostgresJobQueue;
 import dev.devflow.process.VersionedWorkflow.*;
 
 @RestController
@@ -25,14 +28,17 @@ import dev.devflow.process.VersionedWorkflow.*;
 class WorkflowController {
     private final PostgresWorkflowStore store;
     private final Clock clock;
+    private final PostgresJobQueue queue;
     private final String operator;
 
-    WorkflowController(PostgresWorkflowStore store, Clock clock, @Value("${devflow.api.operator}") String operator) {
+    WorkflowController(PostgresWorkflowStore store, Clock clock, PostgresJobQueue queue,
+                       @Value("${devflow.api.operator}") String operator) {
         if (!operator.matches("[A-Za-z0-9_.-]{1,80}")) {
             throw new IllegalArgumentException("Invalid DEVFLOW_OPERATOR");
         }
         this.store = store;
         this.clock = clock;
+        this.queue = queue;
         this.operator = operator;
     }
 
@@ -60,7 +66,7 @@ class WorkflowController {
     ResponseEntity<Run> start(@RequestBody StartRun body) {
         validateProcess(body.process());
         String request = validateRequest(body.request());
-        Run run = store.apply(true, flow -> flow.start(body.process(), request));
+        Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection, flow.start(body.process(), request)));
         return ResponseEntity.created(URI.create("/api/runs/" + run.id())).body(run);
     }
 
@@ -73,7 +79,8 @@ class WorkflowController {
     Run revise(@PathVariable("id") UUID id, @RequestBody ReviseRun body) {
         checkRevision(body.revision());
         String request = validateRequest(body.request());
-        return store.apply(true, flow -> flow.revise(id, body.revision(), request));
+        return store.withWorkflow(true, (flow, connection) ->
+                enqueueReview(connection, flow.revise(id, body.revision(), request)));
     }
 
     @PostMapping("/api/runs/{id}/decisions")
@@ -82,7 +89,30 @@ class WorkflowController {
         if (body.decision() == null) {
             throw new IllegalArgumentException("Decision is required");
         }
-        return store.apply(true, flow -> flow.decide(id, body.revision(), body.decision(), operator, clock.instant()));
+        return store.withWorkflow(true, (flow, connection) -> {
+            Run current = flow.show(id);
+            if (body.decision() == DecisionKind.APPROVE_REVIEW && body.revision() == current.revision()
+                    && current.status() == Status.WAITING_REVIEW
+                    && queue.find(connection, id, current.revision())
+                            .filter(job -> job.status() == PostgresJobQueue.Status.SUCCEEDED).isEmpty()) {
+                throw new Conflict("Review preparation has not succeeded for this revision");
+            }
+            return enqueueReview(connection, flow.decide(id, body.revision(), body.decision(), operator, clock.instant()));
+        });
+    }
+
+    @GetMapping("/api/runs/{id}/jobs")
+    ResponseEntity<PostgresJobQueue.Job> reviewJob(@PathVariable("id") UUID id) {
+        return store.withWorkflow(false, (flow, connection) ->
+                queue.find(connection, id, flow.show(id).revision())
+                        .map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build()));
+    }
+
+    private Run enqueueReview(Connection connection, Run run) throws SQLException {
+        if (run.status() == Status.WAITING_REVIEW) {
+            queue.enqueue(connection, run);
+        }
+        return run;
     }
 
     @GetMapping("/api/runs/{id}/decisions")
