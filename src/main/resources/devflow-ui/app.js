@@ -2,7 +2,7 @@
 
 (() => {
   const el = (id) => document.getElementById(id);
-  const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false };
+  const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, editor: null };
   let operation = null;
   let editorKey = "";
   let noticeVersion = 0;
@@ -32,6 +32,8 @@
   const processNames = { feature: "Feature", hotfix: "Hotfix" };
   const label = (labels, key, fallback) => Object.hasOwn(labels, key) ? labels[key] : fallback;
   const processLabel = (name) => label(processNames, name, name);
+  const stepOrder = ["REQUIREMENTS_APPROVAL", "PLAN", "IMPLEMENT", "UX_CHECK", "CI", "REVIEW"];
+  const processKey = /^[a-z][a-z0-9-]{0,63}$/;
   const builtins = [
     { process: "feature", version: 1, steps: ["REQUIREMENTS_APPROVAL", "PLAN", "IMPLEMENT", "CI", "REVIEW"] },
     { process: "hotfix", version: 1, steps: ["PLAN", "IMPLEMENT", "CI", "REVIEW"] },
@@ -80,6 +82,7 @@
     el("template-hint").textContent = "";
     el("run-count").textContent = "0";
     clearRun();
+    clearTemplateEditor();
     render();
     announce(message, kind);
   }
@@ -174,6 +177,136 @@
     state.templates = activeTemplates;
     state.runs = activeRuns;
     renderTemplateChoices();
+  }
+
+  function templateEndpoint(process) {
+    if (!processKey.test(process)) throw new Error("Unexpected process");
+    return "/api/templates/" + encodeURIComponent(process) + "/versions";
+  }
+
+  function templateValid(template, process) {
+    return template?.process === process && Number.isInteger(template.version) && template.version > 0
+      && Array.isArray(template.steps) && ["PLAN", "IMPLEMENT", "CI", "REVIEW"]
+        .every((step) => template.steps.includes(step))
+      && template.steps.every((step, index) => stepOrder.includes(step)
+        && (index === 0 || stepOrder.indexOf(step) > stepOrder.indexOf(template.steps[index - 1])));
+  }
+
+  function knownLatest(process, template) {
+    const current = state.templates.find((entry) => entry.process === process);
+    if (!current || template.version > current.version) {
+      state.templates = current
+        ? state.templates.map((entry) => entry.process === process ? template : entry)
+        : [...state.templates, template];
+      renderTemplateChoices();
+    }
+  }
+
+  async function loadTemplateEditor(process, signal) {
+    const history = array(await api(templateEndpoint(process), signal));
+    if (!history.length || !history.every((template, index) => templateValid(template, process)
+        && (!index || history[index - 1].version > template.version))) {
+      throw new Error("Unexpected template history");
+    }
+    const base = history[0];
+    knownLatest(process, base);
+    state.editor = {
+      process, base, history, ux: base.steps.includes("UX_CHECK"),
+      requirements: base.steps.includes("REQUIREMENTS_APPROVAL"),
+      blocked: false, published: null, warning: "",
+    };
+  }
+
+  function clearTemplateEditor() {
+    state.editor = null;
+    el("template-editor").hidden = true;
+    el("open-template-editor").setAttribute("aria-expanded", "false");
+    for (const id of ["template-editor-process", "template-current-version", "template-base-version",
+      "template-proposed-version", "template-requirements-hint", "template-editor-notice"]) el(id).textContent = "";
+    el("template-editor-notice").hidden = true;
+    delete el("template-editor-notice").dataset.kind;
+    for (const id of ["template-ux-check", "template-requirements-approval"]) {
+      el(id).checked = false;
+      el(id).disabled = true;
+    }
+    el("template-step-preview").replaceChildren();
+    el("template-history").replaceChildren();
+  }
+
+  function proposedSteps(editor) {
+    return stepOrder.filter((step) => step === "UX_CHECK" ? editor.ux
+      : step === "REQUIREMENTS_APPROVAL" ? editor.requirements : editor.base.steps.includes(step));
+  }
+
+  function sameSteps(first, second) {
+    return first.length === second.length && first.every((step, index) => step === second[index]);
+  }
+
+  function renderTemplateEditor(busy) {
+    const editor = state.editor;
+    el("template-editor").hidden = !editor;
+    el("open-template-editor").setAttribute("aria-expanded", String(Boolean(editor)));
+    if (!editor) return;
+    const latest = state.templates.find((item) => item.process === editor.process) ?? editor.history[0];
+    if (!editor.published && latest.version !== editor.base.version) {
+      editor.blocked = true;
+      editor.warning = "Опубликована более новая версия. Загрузите версии и заново подготовьте изменения.";
+    }
+    const steps = proposedSteps(editor);
+    const changed = !sameSteps(steps, editor.base.steps);
+    const locked = Boolean(editor.blocked || editor.published);
+    el("template-editor-process").textContent = processLabel(editor.process);
+    el("template-current-version").textContent = "v" + latest.version;
+    el("template-base-version").textContent = "v" + editor.base.version;
+    el("template-proposed-version").textContent = "v" + (editor.base.version + 1);
+    el("template-requirements-approval").checked = editor.requirements;
+    el("template-requirements-approval").disabled = busy || locked || editor.process !== "hotfix";
+    el("template-ux-check").checked = editor.ux;
+    el("template-ux-check").disabled = busy || locked;
+    el("template-requirements-hint").textContent = editor.process === "hotfix"
+      ? "В Hotfix согласование можно включить или пропустить."
+      : "Для этого шаблона этап согласования не редактируется.";
+    el("close-template-editor").disabled = busy;
+    el("reload-template-editor").disabled = busy;
+    el("publish-template").disabled = busy || locked || !changed;
+    el("template-step-preview").replaceChildren(...steps.map((step) => {
+      const row = node("li", "", label(stepNames, step, step));
+      row.dataset.step = step;
+      return row;
+    }));
+    el("template-history").replaceChildren(...editor.history.map((version) => {
+      const row = node("li");
+      row.dataset.version = String(version.version);
+      row.append(node("strong", "mono small", "v" + version.version),
+        node("p", "muted small", version.steps.map((step) => label(stepNames, step, step)).join(" → ")));
+      return row;
+    }));
+    const hint = el("template-editor-notice");
+    hint.textContent = editor.warning || (editor.published ? "Версия опубликована. Чтобы редактировать её, загрузите версии."
+      : !changed ? "Измените этапы перед публикацией." : "");
+    hint.dataset.kind = editor.warning ? "error" : "info";
+    hint.hidden = !hint.textContent;
+  }
+
+  async function publishTemplate(signal) {
+    const editor = state.editor;
+    const steps = proposedSteps(editor);
+    editor.blocked = true;
+    try {
+      const published = await api(templateEndpoint(editor.process), signal, { baseVersion: editor.base.version, steps });
+      if (!templateValid(published, editor.process) || published.version !== editor.base.version + 1
+          || !sameSteps(published.steps, steps)) throw new Error("Unexpected published template");
+      editor.history.unshift(published);
+      editor.published = published;
+      knownLatest(editor.process, published);
+      announce("Опубликована версия v" + published.version + ".");
+    } catch (error) {
+      if (signal.aborted) return;
+      editor.warning = error.status === 409
+        ? "Сервер не принял основу или шаги не изменились. Загрузите версии и проверьте новый черновик."
+        : "Публикация не подтверждена. Загрузите версии перед повторной попыткой.";
+      announce(editor.warning, "error");
+    }
   }
 
   async function loadRun(id, signal) {
@@ -367,6 +500,7 @@
     const template = state.templates.find((entry) => entry.process === el("process").value);
     const missingBuiltin = builtins.some((builtin) => !state.templates.some((entry) => entry.process === builtin.process));
     el("process").disabled = busy || !state.templates.length;
+    el("open-template-editor").disabled = busy || !template;
     el("request").disabled = busy;
     el("start-run").disabled = busy || state.stale || !template;
     el("reload").disabled = busy;
@@ -379,6 +513,7 @@
       : state.templates.length ? "Выберите имя из опубликованных шаблонов." : "Нет опубликованных шаблонов.";
     renderList(busy);
     renderRun(busy);
+    renderTemplateEditor(busy);
   }
 
   async function mutate(path, payload, signal, id, note) {
@@ -424,7 +559,9 @@
   });
   el("reload").addEventListener("click", () => perform(async (signal) => {
     const id = getId(el("run-id").value) || state.detail?.run.id;
+    const editing = state.editor?.process;
     await loadOverview(signal);
+    if (editing) await loadTemplateEditor(editing, signal);
     if (id) await loadRun(id, signal);
     else state.stale = false;
   }, "Обновляем запуски…", "Данные обновлены."));
@@ -439,7 +576,44 @@
     await loadOverview(signal);
   }, "Добавляем недостающие шаблоны…", "Базовые шаблоны доступны."));
 
-  el("process").addEventListener("change", render);
+  el("process").addEventListener("change", () => {
+    if (state.editor && state.editor.process !== el("process").value) clearTemplateEditor();
+    render();
+  });
+  el("open-template-editor").addEventListener("click", () => {
+    if (el("open-template-editor").disabled) return;
+    const process = el("process").value;
+    if (state.editor?.process === process) {
+      el("close-template-editor").focus();
+      return;
+    }
+    perform((signal) => loadTemplateEditor(process, signal), "Загружаем версии шаблона…");
+  });
+  el("close-template-editor").addEventListener("click", () => {
+    if (operation) return;
+    clearTemplateEditor();
+    render();
+    el("open-template-editor").focus();
+  });
+  el("reload-template-editor").addEventListener("click", () => {
+    if (!state.editor || operation) return;
+    const process = state.editor.process;
+    perform((signal) => loadTemplateEditor(process, signal), "Загружаем версии шаблона…", "Версии шаблона обновлены.");
+  });
+  el("template-requirements-approval").addEventListener("change", (event) => {
+    if (!state.editor || event.currentTarget.disabled) return;
+    state.editor.requirements = event.currentTarget.checked;
+    render();
+  });
+  el("template-ux-check").addEventListener("change", (event) => {
+    if (!state.editor || event.currentTarget.disabled) return;
+    state.editor.ux = event.currentTarget.checked;
+    render();
+  });
+  el("publish-template").addEventListener("click", () => {
+    if (!state.editor || el("publish-template").disabled) return;
+    perform(publishTemplate, "Публикуем новую версию…");
+  });
   el("start-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (el("start-run").disabled) return;

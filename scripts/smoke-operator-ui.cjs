@@ -76,6 +76,92 @@ async function noHorizontalOverflow(page) {
         `Horizontal overflow at 390px (document ${documentWidth}, body ${bodyWidth})`);
 }
 
+async function templateRequest(page, selector, versionsPath, method, expected, description) {
+    const [response] = await Promise.all([
+        page.waitForResponse(item =>
+            new URL(item.url()).pathname === versionsPath && item.request().method() === method),
+        page.locator(selector).click(),
+    ]);
+    if (expected >= 400) {
+        // The application intentionally discards error response bodies. Chromium may never
+        // finish a network-body read for a response the page has already discarded.
+        assert.equal(response.status(), expected, description);
+        return;
+    }
+    return json(response, expected, description);
+}
+
+function templateVersionText(page, selector, version) {
+    return page.waitForFunction(({selector, version}) =>
+        document.querySelector(selector)?.textContent.trim() === `v${version}`, {selector, version});
+}
+
+async function verifyTemplateEditor(page, api, processName, originalId, steps) {
+    const versionsPath = `/api/templates/${processName}/versions`;
+    const initial = await templateRequest(page, '#open-template-editor', versionsPath, 'GET', 200,
+        'Open the editor and load template history');
+    assert.deepEqual(initial.map(entry => entry.version), [1]);
+    await page.locator('#template-editor').waitFor({state: 'visible'});
+    await templateVersionText(page, '#template-base-version', 1);
+    await templateVersionText(page, '#template-proposed-version', 2);
+    const uxCheck = page.locator('#template-ux-check');
+    assert.equal(await uxCheck.isChecked(), false);
+    await uxCheck.check();
+    await page.locator('#template-step-preview [data-step="UX_CHECK"]').waitFor({state: 'visible'});
+
+    const published = await templateRequest(page, '#publish-template', versionsPath, 'POST', 201,
+        'Publish the named Feature template v2 with UX check');
+    assert.equal(published.process, processName);
+    assert.equal(published.version, 2);
+    assert.deepEqual(published.steps, ['REQUIREMENTS_APPROVAL', 'PLAN', 'IMPLEMENT', 'UX_CHECK', 'CI', 'REVIEW']);
+    await templateVersionText(page, '#template-current-version', 2);
+
+    const pinned = await json(await api.get(`/api/runs/${originalId}`), 200, 'Existing run keeps its pinned template');
+    assert.equal(pinned.version, 1);
+    assert.equal(pinned.status, 'WAITING_REQUIREMENTS');
+    await page.locator('#process').selectOption(processName);
+    await page.locator('#request').fill('Review the interface for the current customer orders');
+    const startedOnV2 = await action(page, '#start-run', 'New browser run uses published v2', 201);
+    assert.notEqual(startedOnV2.id, originalId);
+    assert.equal(startedOnV2.version, 2);
+    await page.waitForFunction(id => document.querySelector('#run-id').value === id, startedOnV2.id);
+    await status(page, 'WAITING_REQUIREMENTS');
+    const reviewedV2 = await action(page, '#approve-requirements', 'Execute the new v2 UX step after requirements approval');
+    assert.equal(reviewedV2.id, startedOnV2.id);
+    assert.equal(reviewedV2.version, 2);
+    assert(reviewedV2.executed.includes('UX_CHECK'), 'V2 must execute the newly published UX step');
+    await status(page, 'WAITING_REVIEW');
+
+    const v2History = await templateRequest(page, '#reload-template-editor', versionsPath, 'GET', 200,
+        'Reload the editor to prepare a draft based on v2');
+    assert.deepEqual(v2History.map(entry => entry.version), [2, 1]);
+    await templateVersionText(page, '#template-base-version', 2);
+    assert.equal(await uxCheck.isChecked(), true);
+    await uxCheck.uncheck();
+    await page.locator('#template-step-preview [data-step="UX_CHECK"]').waitFor({state: 'hidden'});
+
+    const publishedByOtherClient = await json(await api.post(versionsPath, {data: {baseVersion: 2, steps}}), 201,
+        'A separate client publishes v3 after the editor loaded v2');
+    assert.equal(publishedByOtherClient.version, 3);
+    await templateRequest(page, '#publish-template', versionsPath, 'POST', 409,
+        'A stale UI draft must receive a version conflict rather than publish v4');
+    const warning = page.locator('#template-editor-notice');
+    await warning.waitFor({state: 'visible'});
+    assert((await warning.innerText()).trim(), 'The conflict warning must remain visible until reload');
+    assert(await page.locator('#publish-template').isDisabled(), 'The stale publish button must be disabled');
+    assert.equal(await uxCheck.isChecked(), false, 'A conflict must preserve the stale draft');
+    await templateVersionText(page, '#template-base-version', 2);
+    const latest = await json(await api.get(versionsPath), 200, 'Check published versions after the conflict');
+    assert.deepEqual(latest.map(entry => entry.version), [3, 2, 1], 'The stale submission must not create v4');
+
+    await templateRequest(page, '#reload-template-editor', versionsPath, 'GET', 200,
+        'Refresh after a conflict only when the operator asks');
+    await templateVersionText(page, '#template-base-version', 3);
+    await page.locator('#run-id').fill(originalId);
+    await page.locator('#open-run').click();
+    await status(page, 'WAITING_REQUIREMENTS');
+}
+
 async function main() {
     const api = await request.newContext({baseURL, extraHTTPHeaders: {Authorization: `Bearer ${token}`}});
     const anonymous = await request.newContext({baseURL});
@@ -89,11 +175,13 @@ async function main() {
         await json(await api.post('/api/templates', {data: {process: processName, version: 1, steps}}), 201,
             'Seed a separate Feature template for the browser test');
         const page = await browser.newPage({baseURL, viewport: {width: 1200, height: 900}});
+        page.setDefaultTimeout(15_000);
         const pageErrors = [];
         let leakedToRequestUrl = false;
         page.on('pageerror', error => pageErrors.push(error.message.split(token).join('[redacted]')));
         page.on('request', item => { if (item.url().includes(token)) leakedToRequestUrl = true; });
 
+        console.log('Operator smoke: open the console');
         const screen = await page.goto('/operator');
         assert.equal(screen.status(), 200, 'The sign-in shell should be public');
         const policy = screen.headers()['content-security-policy'] || '';
@@ -107,7 +195,9 @@ async function main() {
         await page.locator('#notice').waitFor({state: 'visible'});
         await page.locator('#workspace').waitFor({state: 'hidden'});
         assert((await page.locator('#token').inputValue()) === '', 'Rejected token input must be cleared');
+        await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('не подтверждена сервером'));
         await connect(page);
+        console.log('Operator smoke: create a v1 run');
         await page.locator('#process').selectOption(processName);
         await page.locator('#request').fill('Display only the current customer orders');
         const started = await action(page, '#start-run', 'Create the run from the browser', 201);
@@ -120,7 +210,14 @@ async function main() {
         await status(page, 'WAITING_REQUIREMENTS');
         assert.equal(await page.locator('#run-id').inputValue(), id, 'Opening a newly created run should fill its ID');
 
+        console.log('Operator smoke: publish v2 and reject a stale second draft');
+        await verifyTemplateEditor(page, api, processName, id, steps);
+        console.log('Operator smoke: approve and revise the pinned v1 run');
+
         const approved = await action(page, '#approve-requirements', 'Approve revision one');
+        assert.equal(approved.id, id, 'Continue the original run after publishing new templates');
+        assert.equal(approved.version, 1);
+        assert(!approved.executed.includes('UX_CHECK'), 'V1 must not execute a step introduced in v2');
         assert.equal(approved.requirementsApprovedRevision, 1);
         await status(page, 'WAITING_REVIEW');
 
@@ -134,6 +231,7 @@ async function main() {
         await status(page, 'WAITING_REQUIREMENTS');
         await storageAndUrlAreSafe(page);
 
+        console.log('Operator smoke: reload the session and finish the pinned run');
         await page.reload();
         await page.locator('#workspace').waitFor({state: 'hidden'});
         await fieldsCleared(page);
@@ -163,7 +261,7 @@ async function main() {
         await noHorizontalOverflow(page);
         assert(!leakedToRequestUrl, 'Operator token must never appear in a browser request URL');
         assert.deepEqual(pageErrors, [], 'Browser emitted an uncaught page error');
-        process.stdout.write('Operator UI smoke passed: real create, revision, review, reload, logout, and 390px layout.\n');
+        process.stdout.write('Operator UI smoke passed: versioned template editor, stale publication, pinned runs, review, logout, and 390px layout.\n');
     } finally {
         await browser.close();
         await api.dispose();

@@ -56,6 +56,7 @@
               <label for="process">Шаблон процесса</label>
               <select id="process" required></select>
               <p id="template-hint" class="muted small"></p>
+              <button id="open-template-editor" class="button secondary" type="button" aria-controls="template-editor" aria-expanded="false">Редактор шаблона</button>
               <div id="bootstrap-block" class="bootstrap" hidden>
                 <p class="muted small">Можно добавить недостающие шаблоны Feature и Hotfix. Опубликованные версии не меняются.</p>
                 <button id="bootstrap-templates" class="button secondary" type="button">Добавить базовые шаблоны</button>
@@ -64,6 +65,36 @@
               <textarea id="request" rows="4" maxlength="16000" placeholder="Что нужно сделать и как это проверить?" required></textarea>
               <button id="start-run" class="button primary wide" type="submit">Запустить</button>
             </form>
+          </section>
+
+          <section id="template-editor" class="panel template-editor" aria-labelledby="template-editor-title" hidden>
+            <div class="panel-heading heading-row">
+              <div><p class="eyebrow">Шаблоны</p><h2 id="template-editor-title">Редактор шаблона</h2></div>
+              <button id="close-template-editor" class="button subtle" type="button">Закрыть</button>
+            </div>
+            <p id="template-editor-process" class="template-editor-process"></p>
+            <dl class="version-grid">
+              <div><dt>Текущая</dt><dd id="template-current-version"></dd></div>
+              <div><dt>Основа</dt><dd id="template-base-version"></dd></div>
+              <div><dt>Предложение</dt><dd id="template-proposed-version"></dd></div>
+            </dl>
+            <p class="muted small">Новая версия применяется к будущим запускам. Действующие продолжают по своей версии.</p>
+            <div class="template-editor-options">
+              <label class="template-toggle"><input id="template-requirements-approval" type="checkbox"> Согласование требований</label>
+              <label class="template-toggle"><input id="template-ux-check" type="checkbox"> Проверка UX</label>
+              <p id="template-requirements-hint" class="muted small"></p>
+            </div>
+            <h3 class="template-heading">Порядок этапов</h3>
+            <ol id="template-step-preview" class="template-step-preview"></ol>
+            <p id="template-editor-notice" class="template-editor-notice small" role="status" hidden></p>
+            <div class="button-row template-editor-actions">
+              <button id="publish-template" class="button primary" type="button">Опубликовать версию</button>
+              <button id="reload-template-editor" class="button secondary" type="button">Загрузить версии</button>
+            </div>
+            <details class="template-history" open>
+              <summary>История версий</summary>
+              <ol id="template-history" class="template-history-list"></ol>
+            </details>
           </section>
 
           <section class="panel panel-list" aria-labelledby="recent-title">

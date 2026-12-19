@@ -130,3 +130,24 @@ select:disabled, textarea:disabled { opacity: .63; }
   .inline-form { align-items: stretch; flex-direction: column; }
   .button-row .button { width: 100%; }
 }
+
+.template-editor-process { margin-bottom: .6rem; font-weight: 730; overflow-wrap: anywhere; }
+.version-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; margin: 0 0 .6rem; }
+.version-grid div { min-width: 0; padding: .36rem .42rem; background: #f2f7f3; border: 1px solid var(--line); border-radius: .4rem; }
+.version-grid dt { color: var(--muted); font-size: .66rem; }
+.version-grid dd { margin: .1rem 0 0; font: 700 .88rem ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.template-editor-options { margin-block: .7rem; display: grid; gap: .25rem; }
+.template-toggle { display: flex; align-items: center; gap: .42rem; min-height: 1.65rem; }
+.template-toggle input { flex: 0 0 auto; width: 1rem; height: 1rem; padding: 0; margin: 0; accent-color: var(--green); }
+.template-toggle:has(input:disabled) { color: var(--muted); }
+.template-heading { margin: .65rem 0 .2rem; font-size: .82rem; }
+.template-step-preview { margin: .25rem 0 .7rem; padding-inline-start: 1.35rem; color: var(--ink); font-size: .8rem; }
+.template-step-preview li { padding-block: .09rem; }
+.template-step-preview li::marker { color: var(--green); font-weight: 750; }
+.template-editor-notice { margin-bottom: .55rem; padding: .45rem .55rem; border-radius: .4rem; background: var(--green-light); color: var(--green-dark); }
+.template-editor-notice[data-kind="error"] { background: var(--red-light); color: var(--red); }
+.template-editor-actions { margin-top: .5rem; }
+.template-history { margin-top: .75rem; border-top: 1px solid var(--line); padding-top: .65rem; }
+.template-history summary { color: var(--green-dark); font-size: .82rem; font-weight: 730; cursor: pointer; }
+.template-history-list { list-style: none; padding: 0; margin: .45rem 0 0; display: grid; gap: .34rem; max-height: 14rem; overflow: auto; }
+.template-history-list li { padding: .38rem .48rem; background: #f9fbf9; border: 1px solid var(--line); border-radius: .4rem; }
