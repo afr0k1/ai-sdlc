@@ -37,3 +37,21 @@ tasks.named('test') {
 tasks.named('jar') {
     enabled = false
 }
+
+// Resolve the fixed pilot test toolchain on the host. The container has no network.
+configurations {
+    pilotTestConsole {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+dependencies {
+    pilotTestConsole 'org.junit.platform:junit-platform-console-standalone:1.11.4'
+}
+
+tasks.register('preparePilotTests', Sync) {
+    from(configurations.pilotTestConsole)
+    into(layout.buildDirectory.dir('pilot-toolchain'))
+}
