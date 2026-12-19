@@ -22,7 +22,46 @@ class RagAnalystTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
-    void retrievesOrderNotesAndConvertsTheModelResponse() throws IOException {
+    void retrievesOrderNotesAndAssignsCriterionIds() throws IOException {
+        var result = collect(List.of(
+                criterion("Только свои", "orders/access", "orders/api", "orders/access"),
+                criterion("Фильтр заказов", "request")), List.of("Какие статусы?"));
+
+        assertEquals(new DeliveryWorkflow.Spec("Фильтр", List.of(
+                new DeliveryWorkflow.Criterion("AC-1", "Только свои", List.of("orders/access", "orders/api")),
+                new DeliveryWorkflow.Criterion("AC-2", "Фильтр заказов", List.of("request"))),
+                List.of("Какие статусы?")), result.spec());
+        assertTrue(result.prompt().contains("orders/api"));
+        assertTrue(result.prompt().contains("orders/access"));
+        assertFalse(result.prompt().contains("catalog/search"));
+        assertFalse(result.prompt().contains("profile/language"));
+    }
+
+    @Test
+    void dropsUnsupportedCriteriaAndRequiresClarification() throws IOException {
+        var result = collect(List.of(
+                criterion("Посторонний источник", "catalog/search"),
+                criterion("Выдуманный источник среди допустимых", "orders/api", "orders/nonexistent"),
+                criterion("Неверный регистр", "ORDERS/API"),
+                criterion("Пустая ссылка", "orders/access", " "),
+                criterion("Пустой список"),
+                Map.of("text", "Нет поля с источниками"),
+                criterion("Разрешённый источник", "orders/api")), List.of());
+
+        assertEquals(List.of(new DeliveryWorkflow.Criterion("AC-1", "Разрешённый источник",
+                List.of("orders/api"))), result.spec().criteria());
+        assertFalse(result.spec().questions().isEmpty(),
+                "Dropped criteria must prevent the draft from advancing to approval");
+        assertFalse(result.prompt().contains("catalog/search"));
+    }
+
+    private record Result(DeliveryWorkflow.Spec spec, String prompt) {}
+
+    private static Map<String, Object> criterion(String text, String... sourceIds) {
+        return Map.of("text", text, "sourceIds", List.of(sourceIds));
+    }
+
+    private Result collect(List<Map<String, Object>> criteria, List<String> questions) throws IOException {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var prompt = new AtomicReference<String>();
         server.createContext("/api/embed", exchange -> {
@@ -33,22 +72,18 @@ class RagAnalystTest {
             }
             reply(exchange, Map.of("model", "bge-m3", "embeddings", vectors));
         });
-        var expected = new DeliveryWorkflow.Spec("Фильтр", List.of("Только свои"), List.of("Какие статусы?"));
+        String draft = json.writeValueAsString(Map.of("goal", "Фильтр", "criteria", criteria, "questions", questions));
         server.createContext("/api/chat", exchange -> {
             prompt.set(json.readTree(exchange.getRequestBody()).get("messages").toString());
             reply(exchange, Map.of("model", "qwen2.5:7b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", json.writeValueAsString(expected))));
+                    "message", Map.of("role", "assistant", "content", draft)));
         });
         server.start();
         try (var context = SpringApplication.run(DevFlowApplication.class,
                 "--spring.ai.ollama.base-url=http://127.0.0.1:" + server.getAddress().getPort())) {
             var agent = new RagAnalyst(context.getBean(ChatModel.class),
                     context.getBean(EmbeddingModel.class), line -> {});
-            assertEquals(expected, agent.collect("Фильтр заказов"));
-            assertTrue(prompt.get().contains("orders/api"));
-            assertTrue(prompt.get().contains("orders/access"));
-            assertFalse(prompt.get().contains("catalog/search"));
-            assertFalse(prompt.get().contains("profile/language"));
+            return new Result(agent.collect("Фильтр заказов"), prompt.get());
         } finally {
             server.stop(0);
         }

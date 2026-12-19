@@ -11,12 +11,28 @@ public final class DeliveryWorkflow {
     public enum Scope { BACKEND, FRONTEND, FULLSTACK }
     public enum Status { NEEDS_INPUT, WAITING_APPROVAL, BLOCKED, READY_FOR_REVIEW }
 
-    public record Spec(String goal, List<String> criteria, List<String> questions) {
+    public record Criterion(String id, String text, List<String> sourceIds) {
+        public Criterion {
+            if (!required(id).matches("AC-[1-9][0-9]*")) {
+                throw new IllegalArgumentException("Invalid acceptance criterion ID");
+            }
+            text = required(text);
+            sourceIds = List.copyOf(sourceIds);
+            if (sourceIds.isEmpty()) {
+                throw new IllegalArgumentException("Expected at least one source for " + id);
+            }
+            sourceIds.forEach(DeliveryWorkflow::required);
+        }
+    }
+
+    public record Spec(String goal, List<Criterion> criteria, List<String> questions) {
         public Spec {
             goal = required(goal);
             criteria = List.copyOf(criteria);
             questions = List.copyOf(questions);
-            criteria.forEach(DeliveryWorkflow::required);
+            if (criteria.stream().map(Criterion::id).distinct().count() != criteria.size()) {
+                throw new IllegalArgumentException("Duplicate acceptance criterion ID");
+            }
             questions.forEach(DeliveryWorkflow::required);
             if (criteria.isEmpty() && questions.isEmpty()) {
                 throw new IllegalArgumentException("Expected acceptance criteria or clarification questions");
@@ -68,9 +84,7 @@ public final class DeliveryWorkflow {
 
     public Status run(String task, Predicate<Spec> approved, Consumer<String> log) {
         var spec = analyst.collect(required(task));
-        log.accept("Цель → " + spec.goal());
-        spec.criteria().forEach(c -> log.accept("Критерий → " + c));
-        spec.questions().forEach(q -> log.accept("Уточнить → " + q));
+        logSpec(spec, log);
         if (!spec.questions().isEmpty()) return Status.NEEDS_INPUT;
         if (!approved.test(spec)) return Status.WAITING_APPROVAL;
 
@@ -98,6 +112,13 @@ public final class DeliveryWorkflow {
             feedback = result.details();
         }
         return Status.BLOCKED;
+    }
+
+    static void logSpec(Spec spec, Consumer<String> log) {
+        log.accept("Цель → " + spec.goal());
+        spec.criteria().forEach(c -> log.accept("Критерий " + c.id() + " → " + c.text()
+                + " [" + String.join(", ", c.sourceIds()) + "]"));
+        spec.questions().forEach(q -> log.accept("Уточнить → " + q));
     }
 
     private static String required(String value) {

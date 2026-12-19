@@ -35,9 +35,7 @@ public class DevFlowApplication {
                 var analyst = new RagAnalyst(context.getBean(ChatModel.class),
                         context.getBean(EmbeddingModel.class), log);
                 var draft = analyst.collect(option(args, "task", ""));
-                log.accept("Цель → " + draft.goal());
-                draft.criteria().forEach(c -> log.accept("Критерий → " + c));
-                draft.questions().forEach(q -> log.accept("Уточнить → " + q));
+                DeliveryWorkflow.logSpec(draft, log);
                 log.accept(draft.questions().isEmpty() ? "WAITING_APPROVAL" : "NEEDS_INPUT");
                 return;
             }
@@ -59,8 +57,10 @@ public class DevFlowApplication {
 
     static DeliveryWorkflow demo(Scope scope) {
         return new DeliveryWorkflow(
-                task -> new Spec(task, List.of("При выборе PAID видны только оплаченные заказы.",
-                        "Сброс фильтра возвращает все доступные заказы."), List.of()),
+                task -> new Spec(task, List.of(
+                        new Criterion("AC-1", "При выборе PAID видны только оплаченные заказы.", List.of("demo")),
+                        new Criterion("AC-2", "Сброс фильтра возвращает все доступные заказы.", List.of("demo"))),
+                        List.of()),
                 spec -> new Plan(scope, "GET /orders · необязательный status=PAID"),
                 (spec, plan, previous, feedback) -> new Patch("orders-api/" + (previous == null ? "v1" : "v2")),
                 (spec, plan, previous, feedback) -> new Patch("orders-ui/" + (previous == null ? "v1" : "v2")),

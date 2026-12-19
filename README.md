@@ -76,7 +76,7 @@ java -jar build/libs/devflow-0.1.0-SNAPSHOT.jar "--task=Хочу отбират�
 ## Что уже есть
 
 - [DeliveryWorkflow](src/main/java/dev/devflow/DeliveryWorkflow.java) отвечает за остановки, выбор ролей, передачу обратной связи, повторные проверки и лимит исправлений.
-- [RagAnalyst](src/main/java/dev/devflow/RagAnalyst.java) делает векторный поиск top-2 через SimpleVectorStore и получает типизированный Spec через ChatClient.
+- [RagAnalyst](src/main/java/dev/devflow/RagAnalyst.java) делает векторный поиск top-2 через SimpleVectorStore, присваивает критериям ID (`AC-1`, `AC-2` в пределах черновика) и показывает, на какие источники они опираются. Допустимы только ID действительно найденных фрагментов и `request` для явно заданных условий. Критерий без источника или с посторонним ID заменяется вопросом, поэтому черновик не уходит на согласование. Проверяется наличие источника, но не то, действительно ли из него следует утверждение: это проверяет человек.
 - [DevFlowApplication](src/main/java/dev/devflow/DevFlowApplication.java) разделяет запуск модели и симуляцию.
 - [Тесты](src/test/java/dev/devflow) проверяют маршруты, согласование, возврат на доработку, лимиты и работу Spring AI с имитатором Ollama.
 
