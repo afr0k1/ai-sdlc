@@ -7,13 +7,19 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -21,6 +27,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+
+import dev.devflow.evidence.AcceptanceEvidence.PilotCandidate;
+import dev.devflow.evidence.PilotEvidence.Scope;
+import dev.devflow.proposal.FrontendPilotEdit;
+import dev.devflow.proposal.PilotEdit;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -33,6 +44,8 @@ public final class GitHubDraftPublisher {
     private static final String REPO_PATH = "/repos/" + REPOSITORY;
     private static final String MAIN = "main";
     private static final String FIXTURE = "examples/order-filter/src/OrderFilter.java";
+    private static final String FRONTEND_FIXTURE = "examples/order-view/src/order-view.mjs";
+    private static final int MAX_FIXTURE_BYTES = 100_000;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
     private static final int MAX_RESPONSE_BYTES = 1_000_000;
 
@@ -85,7 +98,21 @@ public final class GitHubDraftPublisher {
         return "devflow/pilot/" + runId + "/" + normalizeCommit(candidateCommit);
     }
 
-    public Draft publish(UUID runId, String baseCommit, String candidateCommit) {
+    // Legacy package-level test seam; server callers must use the typed overload.
+    Draft publish(UUID runId, String baseCommit, String candidateCommit) {
+        return publishInternal(runId, baseCommit, candidateCommit, null);
+    }
+
+    /** Publishes only when the immutable Git objects match the persisted typed proposal. */
+    public Draft publish(UUID runId, String baseCommit, String candidateCommit, PilotCandidate proposal) {
+        if (proposal == null || !normalizeCommit(baseCommit).equals(proposal.baseCommit())
+                || (proposal.scope() != Scope.BACKEND && proposal.frontendRole() == null)) {
+            throw new Rejection("A typed proposal for the exact publication base is required");
+        }
+        return publishInternal(runId, baseCommit, candidateCommit, proposal);
+    }
+
+    private Draft publishInternal(UUID runId, String baseCommit, String candidateCommit, PilotCandidate proposal) {
         String base = normalizeCommit(baseCommit);
         String candidate = normalizeCommit(candidateCommit);
         String branch = branch(runId, candidate);
@@ -95,21 +122,35 @@ public final class GitHubDraftPublisher {
 
         verifyRef(branch, candidate);
         verifyRef(MAIN, base);
-        verifyParent(candidate, base);
-        verifyFixtureOnly(candidate);
+        JsonNode candidateObject = verifyParent(candidate, base);
+        if (proposal == null) {
+            verifyFixtureOnly(candidate);
+        } else {
+            verifyTypedChange(base, candidateObject, proposal);
+        }
 
         var existing = findExisting(branch, base, candidate);
         if (existing.isPresent()) {
             return existing.get();
         }
 
+        String title = proposal == null ? "DevFlow pilot: order ID sorting" : switch (proposal.scope()) {
+            case BACKEND -> "DevFlow pilot: order ID sorting";
+            case FRONTEND -> "DevFlow pilot: accessible order empty states";
+            case FULLSTACK -> "DevFlow pilot: order sorting and accessible empty states";
+        };
         String payload = json.writeValueAsString(Map.of(
-                "title", "DevFlow pilot: order ID sorting",
+                "title", title,
                 "body", "DevFlow pilot run: " + runId + "\n\nCandidate commit: " + candidate
                         + "\n\nDraft for human review. Review the diff before approving.",
                 "head", branch,
                 "base", MAIN,
                 "draft", true));
+        if (proposal != null) {
+            // GitHub accepts branch names, not an atomic expected head/base SHA.
+            verifyRef(MAIN, base);
+            verifyRef(branch, candidate);
+        }
         var response = send(REPO_PATH + "/pulls", payload);
         if (response.statusCode() == 422) {
             return findExisting(branch, base, candidate)
@@ -132,13 +173,141 @@ public final class GitHubDraftPublisher {
         }
     }
 
-    private void verifyParent(String candidate, String base) {
-        var response = send(REPO_PATH + "/git/commits/" + candidate, null);
-        JsonNode commit = expectJson(response, 200);
+    private JsonNode gitCommit(String sha) {
+        return expectJson(send(REPO_PATH + "/git/commits/" + sha, null), 200);
+    }
+
+    private JsonNode verifyParent(String candidate, String base) {
+        JsonNode commit = gitCommit(candidate);
         JsonNode parents = commit.path("parents");
         if (!textEquals(commit.path("sha"), candidate) || !parents.isArray() || parents.size() != 1
                 || !textEquals(parents.path(0).path("sha"), base)) {
             throw new Rejection("Candidate must have the expected base as its only parent");
+        }
+        return commit;
+    }
+
+    private record TreeEntry(String type, String mode, String sha) {}
+
+    private void verifyTypedChange(String base, JsonNode candidate, PilotCandidate proposal) {
+        JsonNode baseObject = gitCommit(base);
+        if (!textEquals(baseObject.path("sha"), base)) {
+            throw new Rejection("GitHub returned a different base commit");
+        }
+        Map<String, TreeEntry> before = gitTree(baseObject.path("tree").path("sha"));
+        Map<String, TreeEntry> after = gitTree(candidate.path("tree").path("sha"));
+        Set<String> allowed = switch (proposal.scope()) {
+            case BACKEND -> Set.of(FIXTURE);
+            case FRONTEND -> Set.of(FRONTEND_FIXTURE);
+            case FULLSTACK -> Set.of(FIXTURE, FRONTEND_FIXTURE);
+        };
+        Set<String> paths = new HashSet<>(before.keySet());
+        paths.addAll(after.keySet());
+        Set<String> changed = new HashSet<>();
+        for (String path : paths) {
+            TreeEntry oldEntry = before.get(path);
+            TreeEntry newEntry = after.get(path);
+            if (Objects.equals(oldEntry, newEntry)) {
+                continue;
+            }
+            // Existing directory tree IDs necessarily change along approved file paths.
+            if (isDirectory(oldEntry) && isDirectory(newEntry)
+                    && allowed.stream().anyMatch(file -> file.startsWith(path + "/"))) {
+                continue;
+            }
+            changed.add(path);
+        }
+        if (!changed.equals(allowed)) {
+            throw new Rejection("Candidate must change exactly the approved pilot fixture paths");
+        }
+        for (String path : allowed) {
+            String source = strictUtf8(gitBlob(requireRegular(before.get(path))));
+            byte[] actual = gitBlob(requireRegular(after.get(path)));
+            String rendered;
+            try {
+                rendered = path.equals(FIXTURE)
+                        ? PilotEdit.render(source, base, new PilotEdit.Proposal(base,
+                                PilotEdit.Direction.valueOf(proposal.direction())))
+                        : FrontendPilotEdit.render(source, base, new FrontendPilotEdit.Proposal(base,
+                                proposal.frontendRole()));
+            } catch (IllegalArgumentException invalid) {
+                throw new Rejection("Base source does not support the approved typed edit");
+            }
+            if (!Arrays.equals(rendered.getBytes(StandardCharsets.UTF_8), actual)) {
+                throw new Rejection("Candidate source does not match the approved typed edit");
+            }
+        }
+    }
+
+    private Map<String, TreeEntry> gitTree(JsonNode treeId) {
+        String sha = requireObjectSha(treeId);
+        var response = send(REPO_PATH + "/git/trees/" + sha + "?recursive=1", null);
+        JsonNode root = expectJson(response, 200);
+        JsonNode truncated = root.path("truncated");
+        JsonNode entries = root.path("tree");
+        if (!textEquals(root.path("sha"), sha) || !truncated.isBoolean() || truncated.asBoolean()
+                || !entries.isArray() || !response.headers().allValues("Link").isEmpty()) {
+            throw new Rejection("GitHub did not return the exact complete commit tree");
+        }
+        Map<String, TreeEntry> result = new HashMap<>();
+        for (JsonNode node : entries) {
+            JsonNode path = node.path("path");
+            JsonNode type = node.path("type");
+            JsonNode mode = node.path("mode");
+            if (!path.isString() || path.asString().isBlank() || !type.isString() || !mode.isString()) {
+                throw new Rejection("GitHub returned an invalid commit tree entry");
+            }
+            var entry = new TreeEntry(type.asString(), mode.asString(), requireObjectSha(node.path("sha")));
+            if (result.putIfAbsent(path.asString(), entry) != null) {
+                throw new Rejection("GitHub returned duplicate commit tree paths");
+            }
+        }
+        return result;
+    }
+
+    private static boolean isDirectory(TreeEntry entry) {
+        return entry != null && "tree".equals(entry.type()) && "040000".equals(entry.mode());
+    }
+
+    private static String requireRegular(TreeEntry entry) {
+        if (entry == null || !"blob".equals(entry.type()) || !"100644".equals(entry.mode())) {
+            throw new Rejection("Pilot source must be a regular non-executable Git blob in both commits");
+        }
+        return entry.sha();
+    }
+
+    private static String requireObjectSha(JsonNode node) {
+        if (!node.isString() || !node.asString().matches("[a-f0-9]{40}(?:[a-f0-9]{24})?")) {
+            throw new Rejection("GitHub returned an invalid Git object ID");
+        }
+        return node.asString();
+    }
+
+    private byte[] gitBlob(String sha) {
+        JsonNode blob = expectJson(send(REPO_PATH + "/git/blobs/" + sha, null), 200);
+        JsonNode size = blob.path("size");
+        JsonNode content = blob.path("content");
+        if (!textEquals(blob.path("sha"), sha) || !textEquals(blob.path("encoding"), "base64")
+                || !size.isIntegralNumber() || !size.canConvertToInt()
+                || size.asInt() < 1 || size.asInt() > MAX_FIXTURE_BYTES || !content.isString()) {
+            throw new Rejection("GitHub did not return the expected bounded source blob");
+        }
+        try {
+            byte[] decoded = Base64.getDecoder().decode(content.asString().replace("\r", "").replace("\n", ""));
+            if (decoded.length == size.asInt()) {
+                return decoded;
+            }
+        } catch (IllegalArgumentException invalid) {
+            // Reject invalid base64 without including the remote response.
+        }
+        throw new Rejection("GitHub returned invalid or incomplete source bytes");
+    }
+
+    private static String strictUtf8(byte[] bytes) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (CharacterCodingException invalid) {
+            throw new Rejection("Pilot base source is not valid UTF-8");
         }
     }
 

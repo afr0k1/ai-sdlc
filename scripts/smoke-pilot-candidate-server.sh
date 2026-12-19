@@ -303,8 +303,16 @@ for route in view stack; do
     assert_json "$evidence" '.report.passed == true and .report.commit == $sha and
         (.report.criteria | length == $count and all(.passed))' --arg sha "$candidate" --argjson count "$count"
     request 200 ci POST /api/ci/evidence "@$work/scoped.json" >/dev/null
-    request 200 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
     request 409 operator GET "$path/draft-pr" >/dev/null
+    request 200 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
+    plan=$(request 200 operator GET "$path/draft-pr")
+    assert_json "$plan" '.scope == $scope and .runId == $run and .revision == 1
+        and .repository == "afr0k1/ai-sdlc" and .baseCommit == $base and .candidateCommit == $sha
+        and .branch == ("devflow/pilot/" + $run + "/" + $sha)' \
+        --arg scope "$scope" --arg run "$run_id" --arg base "$base_sha" --arg sha "$candidate"
+    publication=$(jq -cn --arg commit "$candidate" '{revision:1,commit:$commit}')
+    request 401 ci POST "$path/draft-pr" "$publication" >/dev/null
+    request 503 operator POST "$path/draft-pr" "$publication" >/dev/null
 done
 
 stop_server
