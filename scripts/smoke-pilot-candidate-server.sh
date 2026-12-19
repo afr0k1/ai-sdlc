@@ -57,7 +57,7 @@ start_server() {
         printf 'Port %s already serves HTTP; choose another DEVFLOW_SMOKE_PORT.\n' "$port" >&2
         exit 1
     fi
-    java -jar "$jar" --spring.profiles.active=server --server.address=127.0.0.1 "--server.port=$port" \
+    DEVFLOW_GITHUB_TOKEN= java -jar "$jar" --spring.profiles.active=server --server.address=127.0.0.1 "--server.port=$port" \
         --devflow.worker.enabled=true >"$work/server.log" 2>&1 &
     pid=$!
     for ((attempt=0; attempt<60; attempt++)); do
@@ -180,6 +180,9 @@ request 409 operator POST "$path/pilot-candidate" "$(candidate_body "$alternativ
 review() {
     jq -cn --arg commit "$1" '{revision:1,decision:"APPROVE_REVIEW",commit:$commit}'
 }
+publish_body=$(jq -cn --arg commit "$candidate" '{revision:1,commit:$commit}')
+request 409 operator GET "$path/draft-pr" >/dev/null
+request 409 operator POST "$path/draft-pr" "$publish_body" >/dev/null
 request 409 operator POST "$path/decisions" "$(review "$candidate")" >/dev/null
 
 make_submission() {
@@ -213,5 +216,14 @@ audit=$(request 200 operator GET "$path/decisions")
 assert_json "$audit" '
     length == 2 and last.decision == "APPROVE_REVIEW" and last.commit == $candidate and last.revision == 1
 ' --arg candidate "$candidate"
+
+plan=$(request 200 operator GET "$path/draft-pr")
+assert_json "$plan" '
+    .runId == $run and .revision == 1 and .repository == "afr0k1/ai-sdlc" and .base == "main" and
+    .baseCommit == $base and .candidateCommit == $candidate and .branch == ("devflow/pilot/" + $run + "/" + $candidate)
+' --arg run "$run_id" --arg base "$base_sha" --arg candidate "$candidate"
+request 409 operator POST "$path/draft-pr" "$(jq -cn --arg commit "$base_sha" '{revision:1,commit:$commit}')" >/dev/null
+request 401 ci POST "$path/draft-pr" "$publish_body" >/dev/null
+request 503 operator POST "$path/draft-pr" "$publish_body" >/dev/null
 
 printf 'Pilot candidate server smoke passed: immutable binding, three trusted tests, exact candidate approval and durable metadata.\n'

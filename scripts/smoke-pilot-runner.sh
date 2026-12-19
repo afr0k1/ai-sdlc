@@ -155,7 +155,7 @@ artifacts="$work/pilot"
 # Neither server credentials nor evidence-upload credentials are needed in the runner.
 (
     cd "$root"
-    env -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD \
+    env -u DEVFLOW_GITHUB_TOKEN -u DEVFLOW_API_TOKEN -u DEVFLOW_CI_TOKEN -u DEVFLOW_DB_URL -u DEVFLOW_DB_USER -u DEVFLOW_DB_PASSWORD \
         bash scripts/run-pilot-tests.sh "$sha" "$artifacts"
 )
 report="$artifacts/TEST-junit-jupiter.xml"
