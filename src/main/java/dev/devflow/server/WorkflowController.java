@@ -1,0 +1,130 @@
+package dev.devflow.server;
+
+import java.net.URI;
+import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+import dev.devflow.process.PostgresWorkflowStore;
+import dev.devflow.process.VersionedWorkflow.*;
+
+@RestController
+@Profile("server")
+class WorkflowController {
+    private final PostgresWorkflowStore store;
+    private final Clock clock;
+    private final String operator;
+
+    WorkflowController(PostgresWorkflowStore store, Clock clock, @Value("${devflow.api.operator}") String operator) {
+        if (!operator.matches("[A-Za-z0-9_.-]{1,80}")) {
+            throw new IllegalArgumentException("Invalid DEVFLOW_OPERATOR");
+        }
+        this.store = store;
+        this.clock = clock;
+        this.operator = operator;
+    }
+
+    record PublishTemplate(String process, int version, List<Step> steps) {}
+    record StartRun(String process, String request) {}
+    record ReviseRun(int revision, String request) {}
+    record DecideRun(int revision, DecisionKind decision) {}
+
+    @GetMapping("/health")
+    Map<String, String> health() {
+        return store.apply(false, ignored -> Map.of("status", "UP"));
+    }
+
+    @PostMapping("/api/templates")
+    ResponseEntity<Template> publish(@RequestBody PublishTemplate body) {
+        validateProcess(body.process());
+        if (body.steps() == null || body.steps().stream().anyMatch(java.util.Objects::isNull)) {
+            throw new IllegalArgumentException("Workflow steps are required");
+        }
+        var template = new Template(body.process(), body.version(), body.steps());
+        return ResponseEntity.status(HttpStatus.CREATED).body(store.apply(true, flow -> flow.publish(template)));
+    }
+
+    @PostMapping("/api/runs")
+    ResponseEntity<Run> start(@RequestBody StartRun body) {
+        validateProcess(body.process());
+        String request = validateRequest(body.request());
+        Run run = store.apply(true, flow -> flow.start(body.process(), request));
+        return ResponseEntity.created(URI.create("/api/runs/" + run.id())).body(run);
+    }
+
+    @GetMapping("/api/runs/{id}")
+    Run show(@PathVariable("id") UUID id) {
+        return store.apply(false, flow -> flow.show(id));
+    }
+
+    @PostMapping("/api/runs/{id}/revisions")
+    Run revise(@PathVariable("id") UUID id, @RequestBody ReviseRun body) {
+        checkRevision(body.revision());
+        String request = validateRequest(body.request());
+        return store.apply(true, flow -> flow.revise(id, body.revision(), request));
+    }
+
+    @PostMapping("/api/runs/{id}/decisions")
+    Run decide(@PathVariable("id") UUID id, @RequestBody DecideRun body) {
+        checkRevision(body.revision());
+        if (body.decision() == null) {
+            throw new IllegalArgumentException("Decision is required");
+        }
+        return store.apply(true, flow -> flow.decide(id, body.revision(), body.decision(), operator, clock.instant()));
+    }
+
+    @GetMapping("/api/runs/{id}/decisions")
+    List<Decision> decisions(@PathVariable("id") UUID id) {
+        return store.apply(false, flow -> flow.decisions(id));
+    }
+
+    @ExceptionHandler(Conflict.class)
+    ResponseEntity<Map<String, String>> conflict(Conflict error) {
+        return error(HttpStatus.CONFLICT, error.getMessage());
+    }
+
+    @ExceptionHandler(NotFound.class)
+    ResponseEntity<Map<String, String>> notFound(NotFound error) {
+        return error(HttpStatus.NOT_FOUND, error.getMessage());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    ResponseEntity<Map<String, String>> invalid(IllegalArgumentException error) {
+        return error(HttpStatus.BAD_REQUEST, error.getMessage());
+    }
+
+    private static ResponseEntity<Map<String, String>> error(HttpStatus status, String message) {
+        return ResponseEntity.status(status).body(Map.of("error", message));
+    }
+
+    private static void validateProcess(String process) {
+        if (process == null || !process.matches("[a-z][a-z0-9-]{0,63}")) {
+            throw new IllegalArgumentException("Invalid process name");
+        }
+    }
+
+    private static void checkRevision(int revision) {
+        if (revision < 1) {
+            throw new IllegalArgumentException("Revision must be positive");
+        }
+    }
+
+    private static String validateRequest(String request) {
+        if (request == null || request.isBlank() || request.length() > 16000) {
+            throw new IllegalArgumentException("Request must contain 1–16000 characters");
+        }
+        return request;
+    }
+}
