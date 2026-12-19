@@ -13,11 +13,17 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 
+import dev.devflow.process.FlowCli;
+
 import static dev.devflow.DeliveryWorkflow.*;
 
 @SpringBootApplication
 public class DevFlowApplication {
     public static void main(String[] args) {
+        if (FlowCli.requested(args)) {
+            FlowCli.main(args);
+            return;
+        }
         SpringApplication.run(DevFlowApplication.class, args);
     }
 
