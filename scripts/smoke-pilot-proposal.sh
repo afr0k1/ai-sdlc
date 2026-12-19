@@ -218,6 +218,12 @@ PYTHON
 fi
 
 if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
+    failed_stack=0
+    without_credentials bash "$root/scripts/test-pilot-proposal.sh" --fullstack \
+        "$base" "$tmp/descending.json" "$tmp/frontend-alert.json" "$tmp/fullstack-fail" || failed_stack=$?
+    [[ $failed_stack == 1 && -s $tmp/fullstack-fail/TEST-junit-jupiter.xml &&
+       -s $tmp/fullstack-fail/frontend-junit.xml ]]
     DEVFLOW_SMOKE_OLLAMA_URL="http://127.0.0.1:$(cat "$tmp/port")" \
-        bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" "$tmp/fullstack-pass"
+        bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" \
+        "$tmp/fullstack-pass" "$tmp/fullstack-fail"
 fi

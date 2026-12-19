@@ -23,12 +23,17 @@ import org.springframework.web.bind.annotation.RestController;
 
 import dev.devflow.evidence.AcceptanceEvidence.Contract;
 import dev.devflow.evidence.AcceptanceEvidence.Criterion;
+import dev.devflow.evidence.PilotEvidence.Scope;
 import dev.devflow.evidence.PostgresEvidenceStore.Entry;
 import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.PostgresJobQueue;
 import dev.devflow.process.VersionedWorkflow.*;
 import dev.devflow.publication.GitHubDraftPublisher;
 import dev.devflow.proposal.FrontendPilotEdit.Role;
+import dev.devflow.proposal.PilotRepairPolicy;
+import dev.devflow.proposal.PilotRepairPolicy.Reason;
+import dev.devflow.proposal.PilotRepairPolicy.Suggestion;
+import dev.devflow.proposal.PilotEdit.Direction;
 
 @RestController
 @Profile("server")
@@ -212,6 +217,20 @@ class WorkflowController {
     @GetMapping("/api/runs/{id}/evidence")
     ResponseEntity<Entry> showEvidence(@PathVariable("id") UUID id) {
         return evidence.view(id).map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    record RepairView(UUID runId, int revision, String candidateCommit, Scope scope,
+                      Direction originalDirection, Role originalFrontendRole, Suggestion suggestion, Reason reason) {}
+
+    @GetMapping("/api/runs/{id}/repair-suggestion")
+    ResponseEntity<RepairView> repairSuggestion(@PathVariable("id") UUID id) {
+        return evidence.view(id)
+                .filter(entry -> entry.contract().pilotCandidate() != null && entry.report() != null)
+                .map(entry -> PilotRepairPolicy.assess(entry.contract(), entry.report()))
+                .map(result -> new RepairView(result.runId(), result.revision(), result.candidateCommit(), result.scope(),
+                        result.originalDirection(), result.originalFrontendRole(), result.suggestion().orElse(null),
+                        result.reason()))
+                .map(WorkflowController::noStore).orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping(PilotAuthentication.CI_PATH)
