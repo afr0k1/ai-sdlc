@@ -104,6 +104,29 @@
             </details>
           </section>
 
+          <section class="panel" aria-labelledby="memory-title">
+            <div class="panel-heading"><p class="eyebrow">Рабочие договорённости</p><h2 id="memory-title">Память проекта</h2></div>
+            <p class="muted small">Подтверждённые правила применяются к новым задачам и ревизиям.
+              Не вводите секреты: текст правил передаётся настроенной модели.</p>
+            <button id="memory-load" class="button secondary" type="button" aria-controls="memory-content">Открыть правила</button>
+            <div id="memory-content" hidden>
+              <form id="memory-form" class="form-stack">
+                <label for="memory-guidance">Правило</label>
+                <input id="memory-guidance" maxlength="240" required placeholder="Например: используем Gradle, не Maven">
+                <label for="memory-source">Источник или причина</label>
+                <input id="memory-source" maxlength="160" required placeholder="Например: решение владельца проекта">
+                <label class="template-toggle"><input id="memory-enabled" type="checkbox" checked> Активно</label>
+                <div class="button-row">
+                  <button id="memory-save" class="button primary" type="submit">Подтвердить правило</button>
+                  <button id="memory-cancel" class="button secondary" type="button" hidden>Отменить правку</button>
+                </div>
+              </form>
+              <ul id="memory-list" class="run-list"></ul>
+              <p id="memory-history-title" class="muted small" hidden>История выбранного правила</p>
+              <ol id="memory-history"></ol>
+            </div>
+          </section>
+
           <section class="panel panel-list" aria-labelledby="recent-title">
             <div class="panel-heading heading-row">
               <div><p class="eyebrow">Очередь</p><h2 id="recent-title">Список запусков</h2></div>

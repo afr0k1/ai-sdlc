@@ -253,6 +253,26 @@ async function main() {
         await status(page, 'SIMULATION_COMPLETE');
 
         await page.setViewportSize({width: 390, height: 844});
+        console.log('Operator smoke: confirm, inspect and disable a project rule');
+        await page.locator('#memory-load').click();
+        await page.locator('#memory-content').waitFor({state: 'visible'});
+        const ruleText = 'Use the Gradle wrapper <example> ' + randomUUID();
+        await page.locator('#memory-guidance').fill(ruleText);
+        await page.locator('#memory-source').fill('Browser operator decision');
+        const rule = await action(page, '#memory-save', 'Confirm a project rule from the browser', 201);
+        const row = page.locator('#memory-list li').filter({hasText: ruleText});
+        await row.waitFor({state: 'visible'});
+        assert.equal(await row.locator('example').count(), 0, 'Rule markup must be displayed as plain text');
+        await row.getByRole('button', {name: 'Изменить'}).click();
+        await page.locator('#memory-enabled').uncheck();
+        const disabled = await action(page, '#memory-save', 'Disable the rule through the browser');
+        assert.equal(disabled.id, rule.id);
+        assert.equal(disabled.version, 2);
+        assert.equal(disabled.enabled, false);
+        await row.getByText('Выключено', {exact: false}).waitFor({state: 'visible'});
+        await row.getByRole('button', {name: 'История'}).click();
+        await page.locator('#memory-history li').filter({hasText: 'v1 · активно'}).waitFor({state: 'visible'});
+        await page.locator('#memory-history li').filter({hasText: 'v2 · выключено'}).waitFor({state: 'visible'});
         await noHorizontalOverflow(page);
         await page.locator('#disconnect').click();
         await page.locator('#workspace').waitFor({state: 'hidden'});
@@ -261,7 +281,7 @@ async function main() {
         await noHorizontalOverflow(page);
         assert(!leakedToRequestUrl, 'Operator token must never appear in a browser request URL');
         assert.deepEqual(pageErrors, [], 'Browser emitted an uncaught page error');
-        process.stdout.write('Operator UI smoke passed: versioned template editor, stale publication, pinned runs, review, logout, and 390px layout.\n');
+        process.stdout.write('Operator UI smoke passed: versioned template editor, stale publication, pinned runs, review, project memory, logout, and 390px layout.\n');
     } finally {
         await browser.close();
         await api.dispose();

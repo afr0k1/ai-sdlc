@@ -335,6 +335,9 @@ if [[ -n ${DEVFLOW_SMOKE_MODEL_URL:-} ]]; then
     template=$(jq -cn --arg process "$process" \
         '{process:$process,version:1,steps:["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}')
     request 201 operator POST /api/templates "$template" >/dev/null
+    rule=$(request 201 operator POST /api/project-memory \
+        '{"guidance":"Retain agreed developer convention","source":"PILOT_AUDIT_SOURCE_NEVER_IN_PROMPT","enabled":true}')
+    rule_id=$(jq -er .id <<<"$rule")
     run=$(request 201 operator POST /api/runs "$(jq -cn --arg process "$process" \
         '{process:$process,request:"Sort orders by ascending ID and announce empty results with a polite status",requirementsDraftRequired:true}')")
     run_id=$(jq -er .id <<<"$run")
@@ -352,6 +355,8 @@ if [[ -n ${DEVFLOW_SMOKE_MODEL_URL:-} ]]; then
         and ([.spec.criteria[].sourceIds[]] | all(. == "request"))'
     request 200 operator POST "$path/decisions" '{"revision":1,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
     wait_for_job "$run_id" 1
+    request 200 operator POST "/api/project-memory/$rule_id" \
+        '{"version":1,"guidance":"Do not send this newer convention","source":"A later decision","enabled":true}' >/dev/null
     exercise_command
     expected_commit=$(cat "$work/operator-candidate/commit.txt")
     [[ $expected_commit =~ $sha_pattern && $expected_commit != "$base_sha" ]]

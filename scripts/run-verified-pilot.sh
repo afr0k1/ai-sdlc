@@ -83,7 +83,19 @@ else
     task=$(jq -erj '.request + "."' "$work/response.json")
     task=${task%.}
 fi
-(( ${#task} <= 4000 )) || fail 'The verified pilot accepts at most 4000 characters of approved requirements.'
+api 200 "$operator" GET "/api/runs/$id/project-memory?revision=$revision"
+guidance=$(jq -ce '
+    select(type == "array" and length <= 6)
+    | map(.guidance | select(type == "string" and length > 0 and length <= 240
+        and (contains("\u0000") | not)))
+' "$work/response.json")
+[[ $(jq '. | length' "$work/response.json") == "$(jq 'length' <<<"$guidance")" ]] ||
+    fail 'The server returned invalid project guidance.'
+if [[ $guidance != '[]' ]]; then
+    task+=$'\n[APPROVED_PROJECT_GUIDANCE]\n'
+    task+="$guidance"
+fi
+(( ${#task} <= 4000 )) || fail 'Shorten the approved requirements or project rules: the pilot accepts up to 4000 characters combined.'
 case "$process" in
     pilot-order-filter|pilot-order-filter-*) scope=BACKEND; count=3 ;;
     pilot-order-view|pilot-order-view-*) scope=FRONTEND; count=6 ;;

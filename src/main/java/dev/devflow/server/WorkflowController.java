@@ -26,6 +26,8 @@ import dev.devflow.evidence.AcceptanceEvidence.Criterion;
 import dev.devflow.evidence.PilotEvidence.Scope;
 import dev.devflow.evidence.PostgresEvidenceStore.Entry;
 import dev.devflow.process.PostgresWorkflowStore;
+import dev.devflow.process.PostgresProjectMemory;
+import dev.devflow.process.PostgresProjectMemory.Rule;
 import dev.devflow.process.PostgresJobQueue;
 import dev.devflow.process.VersionedWorkflow.*;
 import dev.devflow.publication.GitHubDraftPublisher;
@@ -47,10 +49,11 @@ class WorkflowController {
     private final PilotAuthentication authentication;
     private final DraftPublicationGate publication;
     private final RequirementsDraftGate requirements;
+    private final PostgresProjectMemory projectMemory;
 
     WorkflowController(PostgresWorkflowStore store, Clock clock, PostgresJobQueue queue,
                        EvidenceGate evidence, PilotAuthentication authentication, DraftPublicationGate publication,
-                       RequirementsDraftGate requirements, @Value("${devflow.api.operator}") String operator) {
+                       RequirementsDraftGate requirements, PostgresProjectMemory projectMemory, @Value("${devflow.api.operator}") String operator) {
         if (!operator.matches("[A-Za-z0-9_.-]{1,80}")) {
             throw new IllegalArgumentException("Invalid DEVFLOW_OPERATOR");
         }
@@ -62,10 +65,12 @@ class WorkflowController {
         this.authentication = authentication;
         this.publication = publication;
         this.requirements = requirements;
+        this.projectMemory = projectMemory;
     }
 
     record PublishTemplate(String process, int version, List<Step> steps) {}
     record PublishTemplateVersion(int baseVersion, List<Step> steps) {}
+    record SaveProjectRule(Integer version, String guidance, String source, Boolean enabled) {}
     record StartRun(String process, String request, Boolean requirementsDraftRequired) {}
     record DraftRequirements(int revision) {}
     record ReviseRun(int revision, String request) {}
@@ -140,6 +145,54 @@ class WorkflowController {
         }
     }
 
+    @GetMapping("/api/project-memory")
+    ResponseEntity<List<Rule>> projectRules() {
+        return noStore(store.withWorkflow(false, (flow, connection) -> projectMemory.latest(connection)));
+    }
+
+    @GetMapping("/api/project-memory/{id}")
+    ResponseEntity<List<Rule>> projectRuleHistory(@PathVariable("id") UUID id) {
+        return noStore(store.withWorkflow(false, (flow, connection) -> projectMemory.history(connection, id)));
+    }
+
+    @PostMapping("/api/project-memory")
+    ResponseEntity<Rule> createProjectRule(@RequestBody SaveProjectRule body) {
+        if (!Boolean.TRUE.equals(body.enabled())) throw new IllegalArgumentException("Confirm the project rule");
+        return ResponseEntity.status(HttpStatus.CREATED).body(saveProjectRule(null, body));
+    }
+
+    @PostMapping("/api/project-memory/{id}")
+    ResponseEntity<Rule> reviseProjectRule(@PathVariable("id") UUID id, @RequestBody SaveProjectRule body) {
+        if (body.version() == null) throw new IllegalArgumentException("Expected the current project rule version");
+        checkRevision(body.version());
+        return noStore(saveProjectRule(id, body));
+    }
+
+    private Rule saveProjectRule(UUID id, SaveProjectRule body) {
+        if (body.enabled() == null) throw new IllegalArgumentException("Specify the project rule status");
+        int version = body.version() == null ? 0 : body.version();
+        return store.withWorkflow(true, (flow, connection) -> projectMemory.save(connection, id, version,
+                body.guidance(), body.source(), body.enabled(), operator, clock.instant()));
+    }
+
+    @GetMapping("/api/runs/{id}/project-memory")
+    ResponseEntity<List<Rule>> runProjectRules(@PathVariable("id") UUID id, @RequestParam("revision") int revision) {
+        checkRevision(revision);
+        return noStore(boundRules(id, revision));
+    }
+
+    private List<Rule> boundRules(UUID id, int revision) {
+        return store.withWorkflow(false, (flow, connection) -> {
+            if (flow.show(id).revision() != revision) throw new Conflict("Run revision changed");
+            return projectMemory.bound(connection, id, revision);
+        });
+    }
+
+    private Run bindProjectRules(Connection connection, Run run) throws SQLException {
+        projectMemory.bind(connection, run.id(), run.revision());
+        return enqueueReview(connection, run);
+    }
+
     @PostMapping("/api/runs")
     ResponseEntity<Run> start(@RequestBody StartRun body) {
         validateProcess(body.process());
@@ -151,7 +204,7 @@ class WorkflowController {
         if (draftRequired) {
             requirements.requireAvailable();
         }
-        Run run = store.withWorkflow(true, (flow, connection) -> enqueueReview(connection,
+        Run run = store.withWorkflow(true, (flow, connection) -> bindProjectRules(connection,
                 flow.start(body.process(), request, authentication.requiresEvidenceForNewRuns(), draftRequired)));
         return ResponseEntity.created(URI.create("/api/runs/" + run.id())).body(run);
     }
@@ -171,7 +224,8 @@ class WorkflowController {
     ResponseEntity<RequirementDraft> prepareRequirements(@PathVariable("id") UUID id,
                                                           @RequestBody DraftRequirements body) {
         checkRevision(body.revision());
-        return noStore(requirements.prepare(id, body.revision()));
+        var guidance = boundRules(id, body.revision()).stream().map(Rule::guidance).toList();
+        return noStore(requirements.prepare(id, body.revision(), guidance));
     }
 
     @PostMapping("/api/runs/{id}/revisions")
@@ -179,7 +233,7 @@ class WorkflowController {
         checkRevision(body.revision());
         String request = validateRequest(body.request());
         return store.withWorkflow(true, (flow, connection) ->
-                enqueueReview(connection, flow.revise(id, body.revision(), request)));
+                bindProjectRules(connection, flow.revise(id, body.revision(), request)));
     }
 
     @PostMapping("/api/runs/{id}/decisions")

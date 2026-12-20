@@ -183,4 +183,38 @@ start_server
 audit=$(request 200 GET "/api/runs/$id/decisions")
 assert_json "$audit" 'length == 2 and .[0].revision == 2 and .[0].decision == "APPROVE_REQUIREMENTS" and .[1].decision == "APPROVE_REVIEW" and (.[0].operator | length > 0) and .[1].at != null'
 
-printf 'Server smoke passed: bearer auth, restart persistence, immutable versions, stale decisions, durable audit, queued work and both routes.\n'
+# Operator-confirmed rules have immutable history and are pinned to new run revisions.
+guidance="Use Gradle for $suffix"
+rule=$(request 201 POST /api/project-memory "$(jq -cn --arg guidance "$guidance" \
+    '{guidance:$guidance,source:"Smoke operator decision",enabled:true}')")
+rule_id=$(jq -er '.id' <<<"$rule")
+request 401 GET /api/project-memory '' no >/dev/null
+memory_run=$(new_run "$feature")
+memory_id=$(jq -er '.id' <<<"$memory_run")
+request 200 GET "/api/runs/$memory_id/project-memory?revision=1" |
+    jq -e --arg rule "$rule_id" --arg guidance "$guidance" \
+        'any(.[]; .id == $rule and .version == 1 and .guidance == $guidance)' >/dev/null
+request 200 GET "/api/runs/$id/project-memory?revision=2" |
+    jq -e --arg rule "$rule_id" 'all(.[]; .id != $rule)' >/dev/null
+change='{"version":1,"guidance":"Use Gradle wrapper only","source":"Updated operator decision","enabled":true}'
+request 200 POST "/api/project-memory/$rule_id" "$change" >/dev/null
+request 409 POST "/api/project-memory/$rule_id" "$change" >/dev/null
+stop_server
+start_server
+request 200 GET "/api/project-memory/$rule_id" |
+    jq -e --arg guidance "$guidance" 'length == 2 and .[0].version == 2
+        and .[1].guidance == $guidance and .[1].confirmedAt != null' >/dev/null
+request 200 GET "/api/runs/$memory_id/project-memory?revision=1" |
+    jq -e --arg rule "$rule_id" 'any(.[]; .id == $rule and .version == 1)' >/dev/null
+request 200 POST "/api/runs/$memory_id/revisions" '{"revision":1,"request":"Clarify order totals"}' >/dev/null
+request 200 GET "/api/runs/$memory_id/project-memory?revision=2" |
+    jq -e --arg rule "$rule_id" 'any(.[]; .id == $rule and .version == 2)' >/dev/null
+request 409 GET "/api/runs/$memory_id/project-memory?revision=1" >/dev/null
+request 200 POST "/api/project-memory/$rule_id" \
+    '{"version":2,"guidance":"Use Gradle wrapper only","source":"Disabled at end of smoke","enabled":false}' >/dev/null
+after_disable=$(new_run "$feature")
+after_disable_id=$(jq -er '.id' <<<"$after_disable")
+request 200 GET "/api/runs/$after_disable_id/project-memory?revision=1" |
+    jq -e --arg rule "$rule_id" 'all(.[]; .id != $rule)' >/dev/null
+
+printf 'Server smoke passed: bearer auth, restart persistence, immutable versions, stale decisions, durable audit, queued work and both routes, versioned project rules and pinned snapshots.\n'

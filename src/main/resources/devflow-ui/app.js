@@ -4,6 +4,7 @@
   const el = (id) => document.getElementById(id);
   const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, editor: null };
   let operation = null;
+  let editingMemoryRule = null;
   let editorKey = "";
   let noticeVersion = 0;
   let renderedRuns = null;
@@ -100,6 +101,11 @@
     el("run-count").textContent = "0";
     clearRun();
     clearTemplateEditor();
+    resetProjectMemory();
+    el("memory-content").hidden = true;
+    el("memory-list").replaceChildren();
+    el("memory-history").replaceChildren();
+    el("memory-history-title").hidden = true;
     render();
     announce(message, kind);
   }
@@ -871,6 +877,71 @@
       throw error;
     }
   }
+
+  function resetProjectMemory() {
+    editingMemoryRule = null;
+    el("memory-form").reset();
+    el("memory-enabled").disabled = true;
+    el("memory-cancel").hidden = true;
+  }
+
+  async function loadProjectMemory(signal) {
+    const rules = array(await api("/api/project-memory", signal));
+    el("memory-content").hidden = false;
+    const entries = rules.map((rule) => {
+      const row = node("li", "form-stack");
+      row.append(node("strong", null, rule.guidance),
+        node("p", "muted small", (rule.enabled ? "Активно" : "Выключено") + " · v" + rule.version
+          + " · " + rule.source));
+      const actions = node("div", "button-row");
+      const edit = node("button", "button secondary", "Изменить");
+      edit.type = "button";
+      edit.addEventListener("click", () => {
+        if (operation) return;
+        editingMemoryRule = rule;
+        el("memory-guidance").value = rule.guidance;
+        el("memory-source").value = rule.source;
+        el("memory-enabled").disabled = false;
+        el("memory-enabled").checked = rule.enabled;
+        el("memory-cancel").hidden = false;
+        el("memory-guidance").focus();
+      });
+      const history = node("button", "button subtle", "История");
+      history.type = "button";
+      history.addEventListener("click", () => perform(async (historySignal) => {
+        const versions = array(await api("/api/project-memory/" + encodeURIComponent(rule.id), historySignal));
+        el("memory-history").replaceChildren(...versions.map((version) => node("li", "muted small",
+          "v" + version.version + " · " + (version.enabled ? "активно" : "выключено") + " · "
+          + version.guidance + " · " + version.source + " · " + version.operator + " · " + version.confirmedAt)));
+        el("memory-history-title").hidden = false;
+      }, "Читаем историю правила…"));
+      actions.append(edit, history);
+      row.append(actions);
+      return row;
+    });
+    if (!entries.length) entries.push(node("li", "muted small", "Подтверждённых правил пока нет."));
+    el("memory-list").replaceChildren(...entries);
+  }
+
+  resetProjectMemory();
+  el("memory-load").addEventListener("click", () => perform(loadProjectMemory, "Читаем правила проекта…"));
+  el("memory-cancel").addEventListener("click", resetProjectMemory);
+  el("memory-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const rule = editingMemoryRule;
+    const guidance = el("memory-guidance").value.trim();
+    const source = el("memory-source").value.trim();
+    if (!guidance || !source) return;
+    const enabled = el("memory-enabled").checked;
+    perform(async (signal) => {
+      await api("/api/project-memory" + (rule ? "/" + encodeURIComponent(rule.id) : ""), signal,
+        { version: rule?.version ?? 0, guidance, source, enabled });
+      resetProjectMemory();
+      el("memory-history").replaceChildren();
+      el("memory-history-title").hidden = true;
+      await loadProjectMemory(signal);
+    }, "Сохраняем правило…", "Правило сохранено для новых задач и ревизий.");
+  });
 
   el("connect-form").addEventListener("submit", (event) => {
     event.preventDefault();
