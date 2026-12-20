@@ -686,12 +686,34 @@
         && Array.isArray(criterion.sourceIds) && criterion.sourceIds.length > 0 && criterion.sourceIds.every(nonblank));
   }
 
+  function coverageKey(text) {
+    return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  }
+
+  function renderRequirementsCoverage(request, spec) {
+    const linked = (spec?.criteria ?? []).filter(({ sourceIds }) => sourceIds.includes("request"))
+      .map(({ id, text }) => ({ id, key: " " + coverageKey(text) + " " }));
+    const fragments = spec ? request.split(/[\r\n;]+|(?<=[.!?])\s+/u) : [];
+    el("requirements-coverage").replaceChildren(...fragments.flatMap((fragment) => {
+      const key = coverageKey(fragment);
+      if (!key) return [];
+      const matches = linked.filter((criterion) => criterion.key.includes(" " + key + " "));
+      const row = node("li");
+      row.append(node("p", "criterion-text break", fragment.trim()),
+        node("p", matches.length ? "muted small break" : "small break",
+          matches.length ? "Точное совпадение: " + matches.map(({ id }) => id).join(", ")
+            : "Нет точного совпадения. Проверьте критерии."));
+      return [row];
+    }));
+  }
+
   function clearRequirements() {
     el("requirements-panel").hidden = true;
     el("requirements-content").hidden = true;
     el("requirements-goal").textContent = "";
     el("requirements-status").textContent = "";
     delete el("requirements-status").dataset.kind;
+    el("requirements-coverage").replaceChildren();
     el("requirements-criteria").replaceChildren();
     el("requirements-questions").replaceChildren();
     el("prepare-requirements").hidden = true;
@@ -727,11 +749,15 @@
     else if (spec.questions.length) status.textContent = "Уточните открытые вопросы в новой ревизии требований.";
     else status.textContent = "Черновик сохранён для текущей ревизии. Проверьте критерии перед согласованием.";
 
+    renderRequirementsCoverage(detail.run.request, spec);
     el("requirements-criteria").replaceChildren(...(spec?.criteria.map((criterion) => {
       const row = node("li");
       row.append(node("strong", "mono small break", criterion.id),
         node("p", "criterion-text break", criterion.text),
         node("p", "muted small break", "Источники: " + criterion.sourceIds.join(", ")));
+      if (!criterion.sourceIds.includes("request")) {
+        row.append(node("p", "small break", "Только из документов. Проверьте, входит ли это в задачу."));
+      }
       return row;
     }) ?? []));
     el("requirements-questions").replaceChildren(...(spec?.questions.map((question) => node("li", "break", question)) ?? []));

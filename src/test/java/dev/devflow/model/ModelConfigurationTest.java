@@ -2,9 +2,17 @@ package dev.devflow.model;
 
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -19,6 +27,46 @@ class ModelConfigurationTest {
                 "https://user:password@models.example/v1", "https://models.example/v1?key=test",
                 "https://models.example/v1#extra", "file:///tmp/provider", "http://127.0.0.1/v1"}) {
             assertThrows(IllegalArgumentException.class, () -> ModelConfiguration.endpoint(endpoint));
+        }
+    }
+
+    @Test
+    void routesAnalystIndependentlyAndFallsBackToGeneralModelWhenUnset() throws Exception {
+        var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        provider.createContext("/v1/chat/completions", exchange -> {
+            try (exchange) {
+                var json = JsonMapper.builder().build();
+                var model = json.readTree(exchange.getRequestBody()).path("model").asString();
+                byte[] response = json.writeValueAsString(Map.of("choices",
+                        List.of(Map.of("message", Map.of("content", model)))))
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        provider.start();
+        try {
+            for (String analyst : List.of("", "specialist")) {
+                try (var context = new AnnotationConfigApplicationContext()) {
+                    context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                            "devflow.models.provider", "openai-compatible",
+                            "devflow.models.base-url", "http://127.0.0.1:" + provider.getAddress().getPort() + "/v1",
+                            "devflow.models.chat-model", "developer",
+                            "devflow.models.analyst-chat-model", analyst,
+                            "devflow.models.embedding-model", "embedding",
+                            "DEVFLOW_MODEL_API_KEY", "fixture-key")));
+                    context.register(ModelConfiguration.class);
+                    context.refresh();
+                    var developer = context.getBeanProvider(ChatModel.class).getIfUnique();
+                    assertNotNull(developer);
+                    assertEquals("developer", developer.call(new Prompt("test")).getResult().getOutput().getText());
+                    var selected = context.getBean("analystChatModel", ChatModel.class);
+                    assertEquals(analyst.isEmpty() ? "developer" : analyst,
+                            selected.call(new Prompt("test")).getResult().getOutput().getText());
+                }
+            }
+        } finally {
+            provider.stop(0);
         }
     }
 

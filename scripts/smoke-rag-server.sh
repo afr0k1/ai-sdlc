@@ -108,6 +108,8 @@ class Fixture(BaseHTTPRequestHandler):
                              for index, value in enumerate(inputs)],
                 }
             elif self.path == "/v1/chat/completions":
+                if data["model"] != "test-analyst":
+                    raise ValueError("Requirements must use the analyst model, not the developer model")
                 prompt = "\n".join(message["content"] for message in data["messages"])
                 if not all(source in prompt for source in ("orders/api", "orders/access")):
                     raise ValueError("Expected retrieved orders notes in model prompt")
@@ -127,6 +129,8 @@ class Fixture(BaseHTTPRequestHandler):
                     raise ValueError("Unexpected requirements request")
                 draft = {"goal": "Show orders", "criteria": [{"text": criterion, "sourceIds": source_ids}],
                          "questions": []}
+                if "UI_COVERAGE" in prompt:
+                    draft["criteria"].append({"text": "Profile language preference", "sourceIds": ["orders/access"]})
                 response = {"choices": [{"message": {"role": "assistant", "content": json.dumps(draft)}}]}
                 with (work / "chat.calls").open("a") as calls:
                     calls.write("chat\n")
@@ -165,6 +169,7 @@ start_server() {
     DEVFLOW_RAG_ENABLED=$rag_enabled java -jar "$jar" --spring.profiles.active=server --server.address=127.0.0.1 \
         "--server.port=$port" "--devflow.models.base-url=$model_base/v1" \
         --devflow.models.provider=openai-compatible --devflow.models.chat-model=test-chat \
+        --devflow.models.analyst-chat-model=test-analyst \
         --devflow.models.embedding-model=test-embed --DEVFLOW_MODEL_API_KEY=fixture-key >"$work/server.log" 2>&1 &
     server_pid=$!
     for ((attempt=0; attempt<60; attempt++)); do
