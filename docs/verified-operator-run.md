@@ -4,13 +4,15 @@
 `./gradlew bootJar preparePilotTests`, загрузите закреплённые образы Java
 и Node через `scripts/run-pilot-tests.sh --pull-image` и
 `scripts/run-frontend-pilot-tests.sh --pull-image`. Запустите локальные
-DevFlow и Ollama. Перед запуском команды оператор должен согласовать
+DevFlow с [подключённым провайдером моделей](../README.md#подключение-моделей). Перед запуском команды оператор должен согласовать
 требования выбранного учебного процесса и его текущей ревизии.
 
-В окружении укажите `DEVFLOW_URL` (локальный HTTP-адрес сервера),
-`DEVFLOW_OLLAMA_URL` (локальный Ollama), разные `DEVFLOW_API_TOKEN` и
-`DEVFLOW_CI_TOKEN`. Передавайте токены как переменные окружения, а не
-параметры командной строки. Команда не передаёт их агентам и контейнерам.
+В окружении укажите `DEVFLOW_URL` (локальный HTTP-адрес сервера)
+и разные `DEVFLOW_API_TOKEN` и `DEVFLOW_CI_TOKEN`. Передавайте токены как переменные
+окружения, а не параметры командной строки. Команда не передаёт эти два токена агентам и
+контейнерам. Для вызова моделей Java-процесс получает только отдельный
+`DEVFLOW_MODEL_API_KEY` и настройки моделей из `config/models.properties`
+или переменных `DEVFLOW_MODEL_*`.
 
 ```bash
 bash scripts/run-verified-pilot.sh RUN_UUID REVISION NEW_OUTPUT_DIR

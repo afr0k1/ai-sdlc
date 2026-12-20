@@ -1,7 +1,6 @@
 package dev.devflow.proposal;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,9 +21,8 @@ public final class PilotProposalCli {
         return Arrays.asList(args).contains("--pilot-render");
     }
 
-    public static void propose(String[] args, ChatModel model, String localModelUrl) {
-        var options = readOptions(args, "--pilot-propose", Set.of("base-commit", "source", "task", "out"), true);
-        requireLoopback(localModelUrl);
+    public static void propose(String[] args, ChatModel model) {
+        var options = readOptions(args, "--pilot-propose", Set.of("base-commit", "source", "task", "out"));
         try {
             var proposal = new PilotDeveloper(model).propose(options.get("base-commit"),
                     read(options.get("source"), 25_000), options.get("task"));
@@ -37,7 +35,7 @@ public final class PilotProposalCli {
 
     public static int render(String[] args) {
         try {
-            var options = readOptions(args, "--pilot-render", Set.of("base-commit", "source", "proposal"), false);
+            var options = readOptions(args, "--pilot-render", Set.of("base-commit", "source", "proposal"));
             var json = JsonMapper.builder().build();
             var proposal = json.readValue(read(options.get("proposal"), 4096), PilotEdit.Proposal.class);
             System.out.print(PilotEdit.render(read(options.get("source"), 25_000),
@@ -53,26 +51,7 @@ public final class PilotProposalCli {
         return 2;
     }
 
-    static void requireLoopback(String localModelUrl) {
-        URI endpoint = null;
-        if (localModelUrl != null) {
-            try {
-                endpoint = new URI(localModelUrl);
-            } catch (java.net.URISyntaxException invalid) {
-                // Refuse malformed URLs without exposing the supplied value.
-            }
-        }
-        if (endpoint == null || !"http".equals(endpoint.getScheme()) || endpoint.getUserInfo() != null
-                || !Set.of("127.0.0.1", "[::1]").contains(endpoint.getHost() == null ? "" : endpoint.getHost())
-                || endpoint.getPort() < 1 || endpoint.getPort() > 65535
-                || !(endpoint.getPath().isEmpty() || endpoint.getPath().equals("/"))
-                || endpoint.getQuery() != null || endpoint.getFragment() != null) {
-            throw new IllegalArgumentException("The pilot developer requires an explicit HTTP loopback Ollama URL");
-        }
-    }
-
-    static Map<String, String> readOptions(String[] args, String mode, Set<String> required,
-                                                    boolean allowLoopbackConfig) {
+    static Map<String, String> readOptions(String[] args, String mode, Set<String> required) {
         Map<String, String> options = new HashMap<>();
         boolean seen = false;
         for (String arg : args) {
@@ -85,9 +64,6 @@ public final class PilotProposalCli {
                     || options.putIfAbsent(arg.substring(2, equals), arg.substring(equals + 1)) != null) {
                 throw new IllegalArgumentException("Expected unique --option=value arguments");
             }
-        }
-        if (allowLoopbackConfig) {
-            options.remove("spring.ai.ollama.base-url");
         }
         if (!seen || !options.keySet().equals(required)) {
             throw new IllegalArgumentException("Unexpected arguments for " + mode);

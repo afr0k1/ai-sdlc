@@ -17,7 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises the real Spring AI adapters against a local Ollama protocol fixture. */
+/** Exercises the real Spring AI adapters against a local compatible model API fixture. */
 class RagAnalystTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -64,23 +64,27 @@ class RagAnalystTest {
     private Result collect(List<Map<String, Object>> criteria, List<String> questions) throws IOException {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var prompt = new AtomicReference<String>();
-        server.createContext("/api/embed", exchange -> {
+        server.createContext("/v1/embeddings", exchange -> {
             var inputs = json.readTree(exchange.getRequestBody()).get("input");
             var vectors = new ArrayList<List<Double>>();
             for (var input : inputs) {
                 vectors.add(input.asString().contains("заказ") ? List.of(1.0, 0.0) : List.of(0.0, 1.0));
             }
-            reply(exchange, Map.of("model", "bge-m3", "embeddings", vectors));
+            var data = java.util.stream.IntStream.range(0, vectors.size())
+                    .mapToObj(index -> Map.of("index", index, "embedding", vectors.get(index))).toList();
+            reply(exchange, Map.of("data", data));
         });
         String draft = json.writeValueAsString(Map.of("goal", "Фильтр", "criteria", criteria, "questions", questions));
-        server.createContext("/api/chat", exchange -> {
+        server.createContext("/v1/chat/completions", exchange -> {
             prompt.set(json.readTree(exchange.getRequestBody()).get("messages").toString());
-            reply(exchange, Map.of("model", "qwen2.5:7b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", draft)));
+            reply(exchange, Map.of("choices", java.util.List.of(
+                    Map.of("message", Map.of("role", "assistant", "content", draft)))));
         });
         server.start();
         try (var context = SpringApplication.run(DevFlowApplication.class,
-                "--spring.ai.ollama.base-url=http://127.0.0.1:" + server.getAddress().getPort())) {
+                "--devflow.models.provider=openai-compatible", "--DEVFLOW_MODEL_API_KEY=fixture-key",
+                "--devflow.models.chat-model=test-chat", "--devflow.models.embedding-model=test-embed",
+                "--devflow.models.base-url=http://127.0.0.1:" + server.getAddress().getPort() + "/v1")) {
             var agent = new RagAnalyst(context.getBean(ChatModel.class),
                     context.getBean(EmbeddingModel.class), line -> {});
             return new Result(agent.collect("Фильтр заказов"), prompt.get());

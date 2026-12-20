@@ -61,8 +61,10 @@ start_server() {
         exit 1
     fi
     local -a rag=()
-    if [[ -n ${DEVFLOW_SMOKE_OLLAMA_URL:-} ]]; then
-        rag+=(--devflow.rag.enabled=true "--spring.ai.ollama.base-url=$DEVFLOW_SMOKE_OLLAMA_URL")
+    if [[ -n ${DEVFLOW_SMOKE_MODEL_URL:-} ]]; then
+        rag+=(--devflow.rag.enabled=true "--devflow.models.base-url=$DEVFLOW_SMOKE_MODEL_URL"
+            --devflow.models.provider=openai-compatible --devflow.models.chat-model=test-chat
+            --devflow.models.embedding-model=test-embed --DEVFLOW_MODEL_API_KEY=fixture-key)
     fi
     DEVFLOW_GITHUB_TOKEN= java -jar "$jar" --spring.profiles.active=server --server.address=127.0.0.1 "--server.port=$port" \
         --devflow.worker.enabled=true "${rag[@]}" >"$work/server.log" 2>&1 &
@@ -327,7 +329,7 @@ assert_json "$stored" '.contract.pilotCandidate.scope == "FULLSTACK" and .contra
     and .report.passed == true and (.report.criteria | length == 9 and all(.passed))'
 printf 'Scoped pilot smoke passed: real Java and Node reports on a two-file candidate, exact SHA, and fail-closed review.\n'
 
-if [[ -n ${DEVFLOW_SMOKE_OLLAMA_URL:-} ]]; then
+if [[ -n ${DEVFLOW_SMOKE_MODEL_URL:-} ]]; then
     # Exercise the actual operator command from a persisted manual approval.
     process="pilot-order-stack-command-$(date +%s)-$BASHPID-$RANDOM"
     template=$(jq -cn --arg process "$process" \
@@ -338,7 +340,8 @@ if [[ -n ${DEVFLOW_SMOKE_OLLAMA_URL:-} ]]; then
     run_id=$(jq -er .id <<<"$run")
     path="/api/runs/$run_id"
     exercise_command() {
-        DEVFLOW_URL="$base" DEVFLOW_OLLAMA_URL="$DEVFLOW_SMOKE_OLLAMA_URL" \
+        DEVFLOW_URL="$base" DEVFLOW_MODEL_BASE_URL="$DEVFLOW_SMOKE_MODEL_URL" DEVFLOW_MODEL_PROVIDER=openai-compatible \
+            DEVFLOW_MODEL_CHAT_MODEL=test-chat DEVFLOW_MODEL_EMBEDDING_MODEL=test-embed DEVFLOW_MODEL_API_KEY=fixture-key \
             bash "$root/scripts/run-verified-pilot.sh" "$run_id" 1 "$work/operator-candidate"
     }
     refused=0
