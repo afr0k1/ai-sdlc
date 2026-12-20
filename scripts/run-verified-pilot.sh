@@ -104,6 +104,12 @@ case "$process" in
 esac
 api 204 "$operator" GET "/api/runs/$id/evidence"
 [[ -f $jar ]] || fail 'Build the packaged server with ./gradlew bootJar first.'
+extension_jar=${DEVFLOW_EXTENSION_JAR:-}
+if [[ -n $extension_jar ]]; then
+    [[ $extension_jar == /*.jar && -f $extension_jar && ! -L $extension_jar &&
+       $extension_jar != *[,!]* && $extension_jar != *$'\n'* && $extension_jar != *$'\r'* ]] ||
+        fail 'DEVFLOW_EXTENSION_JAR must be the absolute path of one trusted local JAR.'
+fi
 base=$(without_credentials git -C "$root" rev-parse --verify HEAD)
 [[ $base =~ $sha_pattern ]] || fail 'Could not determine the exact checkout commit.'
 propose() {
@@ -118,10 +124,16 @@ propose() {
         "DEVFLOW_MODEL_BASE_URL=${DEVFLOW_MODEL_BASE_URL:-}" \
         "DEVFLOW_MODEL_CHAT_MODEL=${DEVFLOW_MODEL_CHAT_MODEL:-}" \
         "DEVFLOW_MODEL_EMBEDDING_MODEL=${DEVFLOW_MODEL_EMBEDDING_MODEL:-}" \
+        "DEVFLOW_EXTENSION_JAR=$extension_jar" \
         bash -c '
             IFS= read -r -d "" DEVFLOW_MODEL_API_KEY || exit 2
             export DEVFLOW_MODEL_API_KEY
             cd "$1"; shift
+            if [[ -n $DEVFLOW_EXTENSION_JAR ]]; then
+                app=$1; shift
+                exec timeout --kill-after=5s 45s java "-Dloader.path=$DEVFLOW_EXTENSION_JAR" \
+                    -cp "$app" org.springframework.boot.loader.launch.PropertiesLauncher "$@"
+            fi
             exec timeout --kill-after=5s 45s java -jar "$@"
         ' bash "$root" "$jar" "$cli" "--base-commit=$base" "--source=$work/$stem.source" "--task=$task" \
         "--out=$work/$stem.json"

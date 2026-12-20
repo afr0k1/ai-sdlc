@@ -16,6 +16,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import dev.devflow.DeliveryWorkflow.Spec;
 import dev.devflow.RagAnalyst;
+import dev.devflow.extension.DevFlowExtension.Stage;
+import dev.devflow.extension.ExtensionRegistry;
 import dev.devflow.process.PostgresWorkflowStore;
 import dev.devflow.process.VersionedWorkflow.Conflict;
 import dev.devflow.process.VersionedWorkflow.RequirementDraft;
@@ -29,15 +31,18 @@ class RequirementsDraftGate {
     private final boolean enabled;
     private final ObjectProvider<ChatModel> chat;
     private final ObjectProvider<EmbeddingModel> embeddings;
+    private final ExtensionRegistry extensions;
     private final Semaphore inFlight = new Semaphore(1);
 
     RequirementsDraftGate(PostgresWorkflowStore workflows,
                           @Value("${devflow.rag.enabled}") boolean enabled,
-                          ObjectProvider<ChatModel> chat, ObjectProvider<EmbeddingModel> embeddings) {
+                          ObjectProvider<ChatModel> chat, ObjectProvider<EmbeddingModel> embeddings,
+                          ExtensionRegistry extensions) {
         this.workflows = workflows;
         this.enabled = enabled;
         this.chat = chat;
         this.embeddings = embeddings;
+        this.extensions = extensions;
     }
 
     void requireAvailable() {
@@ -73,7 +78,7 @@ class RequirementsDraftGate {
                     throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Chat and embedding models are not configured");
                 }
                 var analyst = new RagAnalyst(model, embed, ignored -> {});
-                result = analyst.collect(fresh.run().request(), guidance);
+                result = analyst.collect(fresh.run().request(), guidance, extensions.context(Stage.REQUIREMENTS));
             } catch (ResponseStatusException known) {
                 throw known;
             } catch (RuntimeException unavailable) {
