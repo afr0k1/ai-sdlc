@@ -11,6 +11,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import tools.jackson.databind.json.JsonMapper;
 
 import dev.devflow.process.PostgresWorkflowStore;
+import dev.devflow.process.PostgresProjectMemory;
 import dev.devflow.evidence.PostgresEvidenceStore;
 import dev.devflow.process.PostgresJobQueue;
 
@@ -39,6 +40,15 @@ class ServerConfiguration {
         var store = new PostgresWorkflowStore(database, JsonMapper.builder().build());
         store.initialize();
         return store;
+    }
+
+    @Bean
+    PostgresProjectMemory projectMemory(PostgresWorkflowStore store) {
+        store.withWorkflow(true, (workflow, connection) -> {
+            PostgresProjectMemory.initialize(connection);
+            return null;
+        });
+        return new PostgresProjectMemory();
     }
 
     @Bean

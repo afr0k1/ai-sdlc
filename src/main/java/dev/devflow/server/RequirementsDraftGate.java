@@ -1,6 +1,7 @@
 package dev.devflow.server;
 
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 
@@ -49,7 +50,7 @@ class RequirementsDraftGate {
         return workflows.apply(false, flow -> flow.requirementsDraft(id));
     }
 
-    RequirementDraft prepare(UUID id, int revision) {
+    RequirementDraft prepare(UUID id, int revision, List<String> guidance) {
         var before = input(id, revision);
         if (before.draft().isPresent()) {
             return before.draft().get();
@@ -72,7 +73,7 @@ class RequirementsDraftGate {
                     throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Chat and embedding models are not configured");
                 }
                 var analyst = new RagAnalyst(model, embed, ignored -> {});
-                result = analyst.collect(fresh.run().request());
+                result = analyst.collect(fresh.run().request(), guidance);
             } catch (ResponseStatusException known) {
                 throw known;
             } catch (RuntimeException unavailable) {

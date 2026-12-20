@@ -111,10 +111,16 @@ class Fixture(BaseHTTPRequestHandler):
                 prompt = "\n".join(message["content"] for message in data["messages"])
                 if not all(source in prompt for source in ("orders/api", "orders/access")):
                     raise ValueError("Expected retrieved orders notes in model prompt")
+                if "RAG_AUDIT_SOURCE_NEVER_IN_PROMPT" in prompt:
+                    raise ValueError("Audit metadata must not be sent")
                 if "SMOKE_UNSUPPORTED" in prompt:
+                    if "FIRST_REVISION_BEFORE_MEMORY" in prompt and "Retain RAG smoke guidance" in prompt:
+                        raise ValueError("Unconfirmed guidance leaked into the first revision")
                     source_ids = ["[orders/nonexistent]"]
                     criterion = "Unsupported criterion"
                 elif "SMOKE_SUPPORTED" in prompt:
+                    if "Retain RAG smoke guidance" not in prompt:
+                        raise ValueError("The new revision must receive project guidance")
                     source_ids = ["[orders/api]", " request "]
                     criterion = "Only show the customer's own orders"
                 else:
@@ -222,7 +228,7 @@ process="feature-rag-smoke-$(date +%s)-$BASHPID-$RANDOM"
 request 201 POST /api/templates "$(jq -cn --arg process "$process" \
     '{process:$process,version:1,steps:["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}')" >/dev/null
 run=$(request 201 POST /api/runs "$(jq -cn --arg process "$process" \
-    '{process:$process,request:"SMOKE_UNSUPPORTED: Фильтр заказов",requirementsDraftRequired:true}')")
+    '{process:$process,request:"SMOKE_UNSUPPORTED FIRST_REVISION_BEFORE_MEMORY: Фильтр заказов",requirementsDraftRequired:true}')")
 assert_json "$run" '.requirementsDraftRequired == true and .revision == 1 and .status == "WAITING_REQUIREMENTS"'
 id=$(jq -er '.id | select(type == "string" and length > 0)' <<<"$run")
 draft_path="/api/runs/$id/requirements-draft"
@@ -237,6 +243,8 @@ assert_json "$unsupported" '.revision == 1 and .spec.criteria == [] and (.spec.q
 assert_same "$unsupported" "$(request 200 GET "$draft_path")"
 request 409 POST "$decisions" '{"revision":1,"decision":"APPROVE_REQUIREMENTS"}' >/dev/null
 assert_chat_calls 1
+request 201 POST /api/project-memory \
+    '{"guidance":"Retain RAG smoke guidance","source":"RAG_AUDIT_SOURCE_NEVER_IN_PROMPT","enabled":true}' >/dev/null
 
 revised=$(request 200 POST "/api/runs/$id/revisions" \
     '{"revision":1,"request":"SMOKE_SUPPORTED: Фильтр заказов, показывать клиенту только его заказы"}')

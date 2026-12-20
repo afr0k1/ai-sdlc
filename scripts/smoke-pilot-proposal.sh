@@ -82,9 +82,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 frontend = "OrderView" in messages
                 if "[APPROVED_REQUIREMENTS]" in messages:
-                    if not all(fragment in messages for fragment in
-                               ("Update order list behavior", "AC-1: Sort orders by ascending ID",
-                                "AC-2: Announce empty results with a polite status")):
+                    if ("PILOT_AUDIT_SOURCE_NEVER_IN_PROMPT" in messages or
+                            "Do not send this newer convention" in messages or not all(
+                                fragment in messages for fragment in
+                                ("Update order list behavior", "AC-1: Sort orders by ascending ID",
+                                 "AC-2: Announce empty results with a polite status",
+                                 "[APPROVED_PROJECT_GUIDANCE]", "Retain agreed developer convention"))):
                         self.send_error(400)
                         return
                     with pathlib.Path(sys.argv[2]).with_name("approved-lanes.txt").open("a") as calls:
