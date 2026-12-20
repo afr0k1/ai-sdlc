@@ -22,7 +22,6 @@ require_loopback() {
     (( port <= 65535 )) || fail "$label port is outside the TCP port range."
 }
 require_loopback "${DEVFLOW_URL:-}" DEVFLOW_URL
-require_loopback "${DEVFLOW_OLLAMA_URL:-}" DEVFLOW_OLLAMA_URL
 operator=${DEVFLOW_API_TOKEN:-} ci=${DEVFLOW_CI_TOKEN:-}
 [[ $operator =~ $token_pattern && $ci =~ $token_pattern && $operator != "$ci" ]] ||
     fail 'Set distinct valid DEVFLOW_API_TOKEN and DEVFLOW_CI_TOKEN values.'
@@ -100,9 +99,20 @@ propose() {
     entry=$(without_credentials git -C "$root" ls-tree "$base" -- "$target")
     [[ $entry == '100644 blob '* ]] || fail "Expected a fixed regular source blob: $target."
     without_credentials git -C "$root" show "$base:$target" >"$work/$stem.source"
-    without_credentials env SPRING_AI_RETRY_MAX_ATTEMPTS=1 timeout --kill-after=5s 45s \
-        java -jar "$jar" "$cli" "--base-commit=$base" "--source=$work/$stem.source" "--task=$task" \
-        "--out=$work/$stem.json" "--spring.ai.ollama.base-url=$DEVFLOW_OLLAMA_URL"
+    # The model process receives only dedicated model configuration, never the CI/operator tokens.
+    # Transfer the key via stdin to the clean child shell, not via a process argument.
+    printf '%s\0' "${DEVFLOW_MODEL_API_KEY:-}" |
+        without_credentials env "DEVFLOW_MODEL_PROVIDER=${DEVFLOW_MODEL_PROVIDER:-}" \
+        "DEVFLOW_MODEL_BASE_URL=${DEVFLOW_MODEL_BASE_URL:-}" \
+        "DEVFLOW_MODEL_CHAT_MODEL=${DEVFLOW_MODEL_CHAT_MODEL:-}" \
+        "DEVFLOW_MODEL_EMBEDDING_MODEL=${DEVFLOW_MODEL_EMBEDDING_MODEL:-}" \
+        bash -c '
+            IFS= read -r -d "" DEVFLOW_MODEL_API_KEY || exit 2
+            export DEVFLOW_MODEL_API_KEY
+            cd "$1"; shift
+            exec timeout --kill-after=5s 45s java -jar "$@"
+        ' bash "$root" "$jar" "$cli" "--base-commit=$base" "--source=$work/$stem.source" "--task=$task" \
+        "--out=$work/$stem.json"
 }
 direction=null role=null
 if [[ $scope != FRONTEND ]]; then

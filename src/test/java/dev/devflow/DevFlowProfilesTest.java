@@ -47,14 +47,14 @@ class DevFlowProfilesTest {
     @Test
     void readsModelDefaultsAndAnExternalOverride(@TempDir Path temp, CapturedOutput output) throws IOException {
         var override = Files.writeString(temp.resolve("models.properties"),
-                "spring.ai.ollama.chat.model=local-test-model\n");
+                "devflow.models.chat-model=local-test-model\n");
         try (var context = SpringApplication.run(DevFlowApplication.class,
                 "--spring.config.additional-location=" + override.toUri())) {
             var env = context.getEnvironment();
-            assertThat(env.getProperty("spring.ai.model.chat")).isEqualTo("ollama");
-            assertThat(env.getProperty("spring.ai.model.embedding")).isEqualTo("ollama");
-            assertThat(env.getProperty("spring.ai.ollama.chat.model")).isEqualTo("local-test-model");
-            assertThat(env.getProperty("spring.ai.ollama.embedding.model")).isEqualTo("bge-m3");
+            assertThat(env.getProperty("devflow.models.provider")).isEqualTo("none");
+            assertThat(env.getProperty("devflow.models.chat-model")).isEqualTo("local-test-model");
+            assertThat(context.getBeansOfType(org.springframework.ai.chat.model.ChatModel.class)).isEmpty();
+            assertThat(context.getBeansOfType(org.springframework.ai.embedding.EmbeddingModel.class)).isEmpty();
             assertThat(output.getAll()).contains("orders-api/", "orders-ui/");
         }
     }

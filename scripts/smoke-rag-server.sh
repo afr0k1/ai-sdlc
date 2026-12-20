@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercises the packaged server/RAG adapters with disposable PostgreSQL and a local Ollama fixture.
+# Exercises the packaged server/RAG adapters with disposable PostgreSQL and a local model API fixture.
 set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -53,7 +53,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Ollama protocol only. No DB, API or model credentials are inherited by the fixture.
+# model API protocol only. No DB, API or model credentials are inherited by the fixture.
 env -i "PATH=$PATH" python3 - "$work" >"$work/model.log" 2>&1 <<'PY' &
 import json
 import sys
@@ -98,16 +98,16 @@ class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             data = json.loads(self.read_payload())
-            if self.path == "/api/embed":
+            if self.path == "/v1/embeddings":
                 inputs = data["input"]
                 if isinstance(inputs, str):
                     inputs = [inputs]
                 response = {
-                    "model": data["model"],
-                    "embeddings": [[1.0, 0.0] if "заказ" in value.lower() else [0.0, 1.0]
-                                   for value in inputs],
+                    "data": [{"index": index,
+                              "embedding": [1.0, 0.0] if "заказ" in value.lower() else [0.0, 1.0]}
+                             for index, value in enumerate(inputs)],
                 }
-            elif self.path == "/api/chat":
+            elif self.path == "/v1/chat/completions":
                 prompt = "\n".join(message["content"] for message in data["messages"])
                 if not all(source in prompt for source in ("orders/api", "orders/access")):
                     raise ValueError("Expected retrieved orders notes in model prompt")
@@ -121,8 +121,7 @@ class Fixture(BaseHTTPRequestHandler):
                     raise ValueError("Unexpected requirements request")
                 draft = {"goal": "Show orders", "criteria": [{"text": criterion, "sourceIds": source_ids}],
                          "questions": []}
-                response = {"model": data["model"], "done": True, "done_reason": "stop",
-                            "message": {"role": "assistant", "content": json.dumps(draft)}}
+                response = {"choices": [{"message": {"role": "assistant", "content": json.dumps(draft)}}]}
                 with (work / "chat.calls").open("a") as calls:
                     calls.write("chat\n")
             else:
@@ -148,7 +147,7 @@ for ((attempt=0; attempt<50; attempt++)); do
     kill -0 "$model_pid" 2>/dev/null || break
     sleep 0.1
 done
-[[ -s $work/model.port ]] || { printf 'Local Ollama fixture did not start.\n' >&2; exit 1; }
+[[ -s $work/model.port ]] || { printf 'Local model API fixture did not start.\n' >&2; exit 1; }
 model_base="http://127.0.0.1:$(cat "$work/model.port")"
 
 start_server() {
@@ -158,7 +157,9 @@ start_server() {
         exit 1
     fi
     DEVFLOW_RAG_ENABLED=$rag_enabled java -jar "$jar" --spring.profiles.active=server --server.address=127.0.0.1 \
-        "--server.port=$port" "--spring.ai.ollama.base-url=$model_base" >"$work/server.log" 2>&1 &
+        "--server.port=$port" "--devflow.models.base-url=$model_base/v1" \
+        --devflow.models.provider=openai-compatible --devflow.models.chat-model=test-chat \
+        --devflow.models.embedding-model=test-embed --DEVFLOW_MODEL_API_KEY=fixture-key >"$work/server.log" 2>&1 &
     server_pid=$!
     for ((attempt=0; attempt<60; attempt++)); do
         kill -0 "$server_pid" 2>/dev/null || break
@@ -210,7 +211,7 @@ assert_same() {
 assert_chat_calls() {
     local expected=$1
     if [[ $(wc -l <"$work/chat.calls") -ne $expected ]]; then
-        printf 'Expected %s local Ollama chat calls, got:\n' "$expected" >&2
+        printf 'Expected %s local model API chat calls, got:\n' "$expected" >&2
         cat "$work/chat.calls" >&2
         exit 1
     fi
@@ -277,4 +278,4 @@ if [[ ${DEVFLOW_VERIFY_RAG_UI:-false} == true ]]; then
     assert_chat_calls 4
 fi
 
-printf 'RAG server smoke passed: real Ollama adapters, citation checks, revision gate, idempotent drafting and restart durability.\n'
+printf 'RAG server smoke passed: real model API adapters, citation checks, revision gate, idempotent drafting and restart durability.\n'

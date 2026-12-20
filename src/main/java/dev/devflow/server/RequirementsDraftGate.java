@@ -1,12 +1,11 @@
 package dev.devflow.server;
 
-import java.net.URI;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 
-import org.springframework.ai.ollama.OllamaChatModel;
-import org.springframework.ai.ollama.OllamaEmbeddingModel;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -27,26 +26,22 @@ import dev.devflow.process.VersionedWorkflow.Status;
 class RequirementsDraftGate {
     private final PostgresWorkflowStore workflows;
     private final boolean enabled;
-    private final ObjectProvider<OllamaChatModel> chat;
-    private final ObjectProvider<OllamaEmbeddingModel> embeddings;
+    private final ObjectProvider<ChatModel> chat;
+    private final ObjectProvider<EmbeddingModel> embeddings;
     private final Semaphore inFlight = new Semaphore(1);
 
     RequirementsDraftGate(PostgresWorkflowStore workflows,
                           @Value("${devflow.rag.enabled}") boolean enabled,
-                          @Value("${spring.ai.ollama.base-url}") String modelUrl,
-                          ObjectProvider<OllamaChatModel> chat, ObjectProvider<OllamaEmbeddingModel> embeddings) {
+                          ObjectProvider<ChatModel> chat, ObjectProvider<EmbeddingModel> embeddings) {
         this.workflows = workflows;
         this.enabled = enabled;
         this.chat = chat;
         this.embeddings = embeddings;
-        if (enabled && !localEndpoint(modelUrl)) {
-            throw new IllegalArgumentException("Requirements analysis requires a numeric HTTP loopback Ollama URL");
-        }
     }
 
     void requireAvailable() {
-        if (!enabled) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Requirements analysis is disabled");
+        if (!enabled || chat.getIfUnique() == null || embeddings.getIfUnique() == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Requirements analysis needs an enabled chat and embedding provider");
         }
     }
 
@@ -71,17 +66,17 @@ class RequirementsDraftGate {
             }
             Spec result;
             try {
-                var model = chat.getIfAvailable();
-                var embed = embeddings.getIfAvailable();
+                var model = chat.getIfUnique();
+                var embed = embeddings.getIfUnique();
                 if (model == null || embed == null) {
-                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Local Ollama is not configured");
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Chat and embedding models are not configured");
                 }
                 var analyst = new RagAnalyst(model, embed, ignored -> {});
                 result = analyst.collect(fresh.run().request());
             } catch (ResponseStatusException known) {
                 throw known;
             } catch (RuntimeException unavailable) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Local requirements analysis failed");
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Model provider could not prepare requirements");
             }
             return workflows.apply(true, flow -> flow.saveRequirementsDraft(id, revision, result));
         } finally {
@@ -103,18 +98,5 @@ class RequirementsDraftGate {
             }
             return new Input(run, draft);
         });
-    }
-
-    private static boolean localEndpoint(String value) {
-        try {
-            URI uri = URI.create(value);
-            String host = uri.getHost();
-            return "http".equals(uri.getScheme()) && ("127.0.0.1".equals(host) || "[::1]".equals(host))
-                    && uri.getPort() > 0 && uri.getPort() <= 65535 && uri.getUserInfo() == null
-                    && (uri.getPath().isEmpty() || uri.getPath().equals("/"))
-                    && uri.getQuery() == null && uri.getFragment() == null;
-        } catch (IllegalArgumentException invalid) {
-            return false;
-        }
     }
 }

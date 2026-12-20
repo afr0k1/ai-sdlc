@@ -71,18 +71,16 @@ public class DevFlowApplication {
         return args -> {
             Consumer<String> log = System.out::println;
             if (FrontendPilotProposalCli.proposing(args.getSourceArgs())) {
-                FrontendPilotProposalCli.propose(args.getSourceArgs(), context.getBean(ChatModel.class),
-                        context.getEnvironment().getRequiredProperty("spring.ai.ollama.base-url"));
+                FrontendPilotProposalCli.propose(args.getSourceArgs(), requiredModel(context, ChatModel.class));
                 return;
             }
             if (args.containsOption("pilot-propose")) {
-                PilotProposalCli.propose(args.getSourceArgs(), context.getBean(ChatModel.class),
-                        context.getEnvironment().getRequiredProperty("spring.ai.ollama.base-url"));
+                PilotProposalCli.propose(args.getSourceArgs(), requiredModel(context, ChatModel.class));
                 return;
             }
             if (args.containsOption("task")) {
-                var analyst = new RagAnalyst(context.getBean(ChatModel.class),
-                        context.getBean(EmbeddingModel.class), log);
+                var analyst = new RagAnalyst(requiredModel(context, ChatModel.class),
+                        requiredModel(context, EmbeddingModel.class), log);
                 var draft = analyst.collect(option(args, "task", ""));
                 DeliveryWorkflow.logSpec(draft, log);
                 log.accept(draft.questions().isEmpty() ? "WAITING_APPROVAL" : "NEEDS_INPUT");
@@ -96,6 +94,14 @@ public class DevFlowApplication {
             var status = demo(scope).run("Фильтр заказов по статусу", spec -> true, log);
             log.accept(status.name());
         };
+    }
+
+    private static <T> T requiredModel(ApplicationContext context, Class<T> type) {
+        T model = context.getBeanProvider(type).getIfUnique();
+        if (model == null) {
+            throw new IllegalStateException("Configure one model provider in config/models.properties (" + type.getSimpleName() + ")");
+        }
+        return model;
     }
 
     private static Scope demoScope(Environment environment) {

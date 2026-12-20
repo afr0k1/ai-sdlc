@@ -743,9 +743,9 @@
       prepared = await api(endpoints(id, "/requirements-draft"), signal, { revision });
     } catch (error) {
       if (signal.aborted || ![429, 502, 503].includes(error.status)) throw error;
-      const message = error.status === 503 ? "Анализ требований недоступен. Проверьте настройки локального Ollama."
+      const message = error.status === 503 ? "Анализ требований недоступен. Подключите провайдера чата и эмбеддингов."
         : error.status === 429 ? "Анализатор занят. Повторите попытку позже."
-          : "Локальный Ollama не подготовил черновик. Проверьте сервис и повторите.";
+          : "Провайдер не подготовил черновик. Проверьте подключение и повторите.";
       state.detail.requirementsIssue = message;
       announce(message, "error");
       return;

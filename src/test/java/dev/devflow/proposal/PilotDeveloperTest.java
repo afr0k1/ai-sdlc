@@ -19,7 +19,7 @@ import dev.devflow.DevFlowApplication;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises the real Spring AI adapter against a local Ollama protocol fixture. */
+/** Exercises the real Spring AI adapter against a local compatible model API fixture. */
 class PilotDeveloperTest {
     private static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
     private static final String SOURCE = "class OrderFilter { /* CURRENT_FILTER_SOURCE */ }";
@@ -50,14 +50,16 @@ class PilotDeveloperTest {
     private String runModel(String proposedJson, Consumer<PilotDeveloper> assertions) throws IOException {
         var prompt = new AtomicReference<String>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/chat", exchange -> {
+        server.createContext("/v1/chat/completions", exchange -> {
             prompt.set(json.readTree(exchange.getRequestBody()).get("messages").toString());
-            reply(exchange, Map.of("model", "qwen2.5:7b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", proposedJson)));
+            reply(exchange, Map.of("choices", java.util.List.of(
+                    Map.of("message", Map.of("role", "assistant", "content", proposedJson)))));
         });
         server.start();
         try (var context = SpringApplication.run(DevFlowApplication.class,
-                "--spring.ai.ollama.base-url=http://127.0.0.1:" + server.getAddress().getPort())) {
+                "--devflow.models.provider=openai-compatible", "--DEVFLOW_MODEL_API_KEY=fixture-key",
+                "--devflow.models.chat-model=test-chat", "--devflow.models.embedding-model=test-embed",
+                "--devflow.models.base-url=http://127.0.0.1:" + server.getAddress().getPort() + "/v1")) {
             assertions.accept(new PilotDeveloper(context.getBean(ChatModel.class)));
             return prompt.get();
         } finally {

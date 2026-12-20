@@ -15,8 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 public final class FrontendPilotProposalCli {
     public static final String PROPOSE = "--frontend-pilot-propose";
     private static final String RENDER = "--frontend-pilot-render";
-    private static final String MODEL_URL = "spring.ai.ollama.base-url";
-    private static final Set<String> PROPOSE_OPTIONS = Set.of("base-commit", "source", "task", "out", MODEL_URL);
+    private static final Set<String> PROPOSE_OPTIONS = Set.of("base-commit", "source", "task", "out");
 
     private FrontendPilotProposalCli() {}
 
@@ -32,11 +31,8 @@ public final class FrontendPilotProposalCli {
         proposalOptions(args);
     }
 
-    public static void propose(String[] args, ChatModel model, String effectiveLocalModelUrl) {
+    public static void propose(String[] args, ChatModel model) {
         var options = proposalOptions(args);
-        if (!options.get(MODEL_URL).equals(effectiveLocalModelUrl)) {
-            throw new IllegalArgumentException("The effective frontend Ollama endpoint differs from the explicit loopback URL");
-        }
         try {
             var proposal = new FrontendPilotDeveloper(model).propose(options.get("base-commit"),
                     PilotProposalCli.read(options.get("source"), 25_000), options.get("task"));
@@ -48,14 +44,12 @@ public final class FrontendPilotProposalCli {
     }
 
     private static Map<String, String> proposalOptions(String[] args) {
-        var options = PilotProposalCli.readOptions(args, PROPOSE, PROPOSE_OPTIONS, false);
-        PilotProposalCli.requireLoopback(options.get(MODEL_URL));
-        return options;
+        return PilotProposalCli.readOptions(args, PROPOSE, PROPOSE_OPTIONS);
     }
 
     public static int render(String[] args) {
         try {
-            var options = PilotProposalCli.readOptions(args, RENDER, Set.of("base-commit", "source", "proposal"), false);
+            var options = PilotProposalCli.readOptions(args, RENDER, Set.of("base-commit", "source", "proposal"));
             var json = JsonMapper.builder().build();
             var proposal = json.readValue(PilotProposalCli.read(options.get("proposal"), 4096),
                     FrontendPilotEdit.Proposal.class);

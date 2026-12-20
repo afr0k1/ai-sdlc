@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercises the real Spring AI adapter with a local Ollama protocol fixture.
+# Exercises the real Spring AI adapter with a local model API protocol fixture.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def do_POST(self):
-        if self.path not in ("/api/chat", "/api/embed"):
+        if self.path not in ("/v1/chat/completions", "/v1/embeddings"):
             self.send_error(404)
             return
         self.connection.settimeout(5)
@@ -65,11 +65,11 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             self.send_error(400)
             return
-        if self.path == "/api/embed":
+        if self.path == "/v1/embeddings":
             inputs = query["input"]
             if isinstance(inputs, str):
                 inputs = [inputs]
-            result = {"model": query["model"], "embeddings": [[1.0, 0.0] for _ in inputs]}
+            result = {"data": [{"index": i, "embedding": [1.0, 0.0]} for i, _ in enumerate(inputs)]}
         else:
             pathlib.Path(sys.argv[2]).write_text(json.dumps(query, ensure_ascii=False), encoding="utf-8")
             messages = str(query.get("messages", []))
@@ -91,8 +91,7 @@ class Handler(BaseHTTPRequestHandler):
                         calls.write("FRONTEND\n" if frontend else "BACKEND\n")
                 choice = {"role": "STATUS"} if frontend else {"direction": "ASC"}
             result = {
-                "model": "qwen2.5:7b", "done": True, "done_reason": "stop",
-                "message": {"role": "assistant", "content": json.dumps(choice)},
+                "choices": [{"message": {"role": "assistant", "content": json.dumps(choice)}}],
             }
         response = json.dumps(result).encode()
         self.send_response(200)
@@ -114,10 +113,15 @@ for ((i=0;i<50;i++)); do
     sleep 0.1
 done
 [[ -s $tmp/port ]]
-printf 'Requesting proposal from local Ollama fixture...\n'
-if ! SPRING_AI_RETRY_MAX_ATTEMPTS=1 without_credentials timeout --kill-after=5s 45s java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
+export DEVFLOW_MODEL_PROVIDER=openai-compatible DEVFLOW_MODEL_API_KEY=fixture-key
+export DEVFLOW_MODEL_CHAT_MODEL=test-chat DEVFLOW_MODEL_EMBEDDING_MODEL=test-embed
+export DEVFLOW_MODEL_BASE_URL="http://127.0.0.1:$(cat "$tmp/port")/v1"
+printf 'Requesting proposal from local model API fixture...\n'
+if ! without_credentials env "DEVFLOW_MODEL_BASE_URL=$DEVFLOW_MODEL_BASE_URL" \
+    DEVFLOW_MODEL_PROVIDER=openai-compatible DEVFLOW_MODEL_API_KEY=fixture-key \
+    DEVFLOW_MODEL_CHAT_MODEL=test-chat DEVFLOW_MODEL_EMBEDDING_MODEL=test-embed timeout --kill-after=5s 45s java -jar "$jar" --pilot-propose "--base-commit=$base" "--source=$tmp/source.java" \
     "--task=Ascending order ID; preserve ownership and status filtering" \
-    "--out=$tmp/proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"; then
+    "--out=$tmp/proposal.json"; then
     if [[ -s $tmp/proposal.json ]]; then
         printf 'The proposal was written but its process did not exit successfully.\n' >&2
     fi
@@ -153,15 +157,17 @@ for filename, sorting_should_fail in zip(sys.argv[1:], (False, True)):
     failed = {name for name, case in cases.items() if case.find("failure") is not None or case.find("error") is not None}
     assert failed == ({"sortsFilteredOrdersById()"} if sorting_should_fail else set()), failed
 PY
-printf 'Proposal smoke passed: structured Ollama response, exact candidate commit, and independent ASC/DESC verification.\n'
+printf 'Proposal smoke passed: structured model API response, exact candidate commit, and independent ASC/DESC verification.\n'
 
 if [[ ${DEVFLOW_VERIFY_FRONTEND_PROPOSAL:-false} == true || ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
     git -C "$root" show "$base:examples/order-view/src/order-view.mjs" >"$tmp/source.mjs"
-    printf 'Requesting frontend proposal from the local Ollama fixture...\n'
-    SPRING_AI_RETRY_MAX_ATTEMPTS=1 without_credentials timeout --kill-after=5s 45s java -jar "$jar" \
+    printf 'Requesting frontend proposal from the local model API fixture...\n'
+    without_credentials env "DEVFLOW_MODEL_BASE_URL=$DEVFLOW_MODEL_BASE_URL" \
+    DEVFLOW_MODEL_PROVIDER=openai-compatible DEVFLOW_MODEL_API_KEY=fixture-key \
+    DEVFLOW_MODEL_CHAT_MODEL=test-chat DEVFLOW_MODEL_EMBEDDING_MODEL=test-embed timeout --kill-after=5s 45s java -jar "$jar" \
         --frontend-pilot-propose "--base-commit=$base" "--source=$tmp/source.mjs" \
         "--task=Announce empty order results as a polite status without interrupting" \
-        "--out=$tmp/frontend-proposal.json" "--spring.ai.ollama.base-url=http://127.0.0.1:$(cat "$tmp/port")"
+        "--out=$tmp/frontend-proposal.json"
     jq -e '((.tools // []) | length == 0) and
         ([.messages[].content] | tostring | contains("polite status") and contains("OrderView"))' \
         "$tmp/model-request.json" >/dev/null
@@ -234,7 +240,7 @@ if [[ ${DEVFLOW_VERIFY_CANDIDATE_SERVER:-false} == true ]]; then
         "$base" "$tmp/descending.json" "$tmp/frontend-alert.json" "$tmp/fullstack-fail" || failed_stack=$?
     [[ $failed_stack == 1 && -s $tmp/fullstack-fail/TEST-junit-jupiter.xml &&
        -s $tmp/fullstack-fail/frontend-junit.xml ]]
-    DEVFLOW_SMOKE_OLLAMA_URL="http://127.0.0.1:$(cat "$tmp/port")" \
+    DEVFLOW_SMOKE_MODEL_URL="$DEVFLOW_MODEL_BASE_URL" \
         bash "$root/scripts/smoke-pilot-candidate-server.sh" "$base" "$tmp/pass" "$tmp/frontend-pass" \
         "$tmp/fullstack-pass" "$tmp/fullstack-fail"
     [[ $(sort "$tmp/approved-lanes.txt") == "$(printf 'BACKEND\nFRONTEND')" ]]

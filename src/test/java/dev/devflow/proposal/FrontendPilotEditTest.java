@@ -39,19 +39,10 @@ class FrontendPilotEditTest {
     }
 
     @Test
-    void requiresAnExplicitNumericLoopbackEndpointBeforeBoot() {
-        FrontendPilotProposalCli.validateProposalArguments(arguments("http://127.0.0.1:11434"));
-        FrontendPilotProposalCli.validateProposalArguments(arguments("http://[::1]:11434"));
-        assertThrows(IllegalArgumentException.class,
-                () -> FrontendPilotProposalCli.validateProposalArguments(arguments()));
-        for (String endpoint : new String[] {
-                "http://localhost:11434", "http://127.0.0.1", "https://127.0.0.1:11434",
-                "http://192.0.2.1:11434", "http://127.0.0.1:11434/download", "http://127.0.0.1:11434/?a=b",
-                "http://username@127.0.0.1:11434",
-        }) {
-            assertThrows(IllegalArgumentException.class,
-                    () -> FrontendPilotProposalCli.validateProposalArguments(arguments(endpoint)));
-        }
+    void rejectsProviderOptionsInProposalArguments() {
+        FrontendPilotProposalCli.validateProposalArguments(arguments());
+        assertThrows(IllegalArgumentException.class, () -> FrontendPilotProposalCli.validateProposalArguments(
+                arguments("--devflow.models.base-url=https://example.com/v1")));
     }
 
     private static String source() throws IOException {
@@ -63,7 +54,7 @@ class FrontendPilotEditTest {
         var args = new java.util.ArrayList<>(java.util.List.of("--frontend-pilot-propose",
                 "--base-commit=" + COMMIT, "--source=fixture", "--task=Announce politely", "--out=proposal.json"));
         if (optionalEndpoint.length != 0) {
-            args.add("--spring.ai.ollama.base-url=" + optionalEndpoint[0]);
+            args.add(optionalEndpoint[0]);
         }
         return args.toArray(String[]::new);
     }
