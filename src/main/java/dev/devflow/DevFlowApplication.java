@@ -6,6 +6,8 @@ import java.util.function.Consumer;
 
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
@@ -69,7 +71,8 @@ public class DevFlowApplication {
 
     @Bean
     @Profile("!server")
-    ApplicationRunner run(ApplicationContext context, ExtensionRegistry extensions) {
+    ApplicationRunner run(ApplicationContext context, ExtensionRegistry extensions,
+                          @Qualifier("analystChatModel") ObjectProvider<ChatModel> analystModel) {
         return args -> {
             Consumer<String> log = System.out::println;
             if (FrontendPilotProposalCli.proposing(args.getSourceArgs())) {
@@ -81,7 +84,11 @@ public class DevFlowApplication {
                 return;
             }
             if (args.containsOption("task")) {
-                var analyst = new RagAnalyst(requiredModel(context, ChatModel.class),
+                var model = analystModel.getIfUnique();
+                if (model == null) {
+                    throw new IllegalStateException("Configure the analyst model provider in config/models.properties");
+                }
+                var analyst = new RagAnalyst(model,
                         requiredModel(context, EmbeddingModel.class), log);
                 var draft = analyst.collect(option(args, "task", ""), List.of(), extensions.context(Stage.REQUIREMENTS));
                 DeliveryWorkflow.logSpec(draft, log);

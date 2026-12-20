@@ -8,6 +8,7 @@ import java.util.concurrent.Semaphore;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -36,7 +37,8 @@ class RequirementsDraftGate {
 
     RequirementsDraftGate(PostgresWorkflowStore workflows,
                           @Value("${devflow.rag.enabled}") boolean enabled,
-                          ObjectProvider<ChatModel> chat, ObjectProvider<EmbeddingModel> embeddings,
+                          @Qualifier("analystChatModel") ObjectProvider<ChatModel> chat,
+                          ObjectProvider<EmbeddingModel> embeddings,
                           ExtensionRegistry extensions) {
         this.workflows = workflows;
         this.enabled = enabled;

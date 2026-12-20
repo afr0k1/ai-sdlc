@@ -13,7 +13,8 @@ assert(origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includ
 'DEVFLOW_UI_URL must be an HTTP loopback origin');
 
 const unsupported = 'SMOKE_UNSUPPORTED: Фильтр заказов';
-const supported = 'SMOKE_SUPPORTED: Фильтр заказов, показывать клиенту только его заказы';
+const supported = "SMOKE_SUPPORTED UI_COVERAGE: Фильтр заказов\nOnly show the customer's own orders. Sort orders by ID.";
+const omitted = 'Sort orders by ID.';
 
 async function post(page, selector, path, status, expectedFields) {
     const [response] = await Promise.all([
@@ -115,6 +116,15 @@ async function main() {
         for (const text of ['AC-1', ready.spec.criteria[0].text, 'orders/api', 'request']) {
             await criteria.getByText(text, {exact: false}).first().waitFor({state: 'visible'});
         }
+        const fragments = page.locator('#requirements-coverage li');
+        const covered = fragments.filter({hasText: "Only show the customer's own orders."});
+        await covered.getByText('Точное совпадение: AC-1', {exact: true}).waitFor({state: 'visible'});
+        const uncovered = fragments.filter({hasText: omitted});
+        await uncovered.getByText('Нет точного совпадения. Проверьте критерии.', {exact: true})
+            .waitFor({state: 'visible'});
+        const docsOnly = criteria.locator('li').filter({hasText: 'Profile language preference'});
+        await docsOnly.getByText('Только из документов.', {exact: false}).waitFor({state: 'visible'});
+        assert.equal(await criteria.locator('li').filter({hasText: 'Только из документов.'}).count(), 1);
         await safeMobileState(page);
         const approved = await post(page, '#approve-requirements', `${runPath}/decisions`, 200,
             {revision: 2, decision: 'APPROVE_REQUIREMENTS'});

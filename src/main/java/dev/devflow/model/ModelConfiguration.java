@@ -19,6 +19,7 @@ import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 
 import tools.jackson.core.JacksonException;
@@ -35,8 +36,20 @@ class ModelConfiguration {
     }
 
     @Bean
+    @Primary
     ChatModel configuredChatModel(CompatibleApi api, Environment env) {
-        String model = required(env, "devflow.models.chat-model");
+        return chatModel(api, required(env, "devflow.models.chat-model"));
+    }
+
+    @Bean
+    ChatModel analystChatModel(CompatibleApi api, Environment env) {
+        String property = "devflow.models.analyst-chat-model";
+        String override = env.getProperty(property, "");
+        return chatModel(api, override.isEmpty()
+                ? required(env, "devflow.models.chat-model") : required(env, property));
+    }
+
+    private static ChatModel chatModel(CompatibleApi api, String model) {
         return prompt -> {
             var messages = prompt.getInstructions().stream().map(message -> {
                 String role = message.getMessageType().getValue();

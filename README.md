@@ -82,12 +82,17 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 devflow.models.provider=openai-compatible
 devflow.models.base-url=https://your-provider.example/v1
 devflow.models.chat-model=your-chat-model
+# Необязательно: модель аналитика на том же endpoint.
+# devflow.models.analyst-chat-model=your-analyst-model
 devflow.models.embedding-model=your-embedding-model
 ```
 
 Укажи реальный URL и ID моделей из кабинета провайдера. Ключ передавай только через
 `DEVFLOW_MODEL_API_KEY` в окружении, не в файле. Настройки по умолчанию и переменные
 окружения перечислены в [models.properties](src/main/resources/models.properties).
+`devflow.models.analyst-chat-model` (или `DEVFLOW_MODEL_ANALYST_CHAT_MODEL`) действует
+только на черновик требований, в панели и в CLI `--task`. Без настройки аналитик
+использует `chat-model`; backend/frontend продолжают использовать `chat-model` в любом случае.
 После подключения можно запустить `java -jar build/libs/devflow-0.1.0-SNAPSHOT.jar "--task=Хочу отбирать заказы по статусу"`.
 Для серверного RAG также нужен `DEVFLOW_RAG_ENABLED=true`. Включай внешний сервис только
 для данных, которыми разрешено с ним делиться: он получает текст запроса, учебные заметки
