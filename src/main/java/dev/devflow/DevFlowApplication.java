@@ -13,6 +13,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import dev.devflow.process.FlowCli;
 import dev.devflow.proposal.FrontendPilotProposalCli;
@@ -87,11 +88,27 @@ public class DevFlowApplication {
                 log.accept(draft.questions().isEmpty() ? "WAITING_APPROVAL" : "NEEDS_INPUT");
                 return;
             }
-            var scope = Scope.valueOf(option(args, "scope", "fullstack").toUpperCase(Locale.ROOT));
+            if (args.containsOption("scope")) {
+                throw new IllegalArgumentException("--scope was replaced by --spring.profiles.active=backend, frontend or fullstack (choose one)");
+            }
+            var scope = demoScope(context.getEnvironment());
             log.accept("СИМУЛЯЦИЯ · согласование, код и результаты проверок заданы примером.");
             var status = demo(scope).run("Фильтр заказов по статусу", spec -> true, log);
             log.accept(status.name());
         };
+    }
+
+    private static Scope demoScope(Environment environment) {
+        Scope selected = null;
+        for (Scope scope : Scope.values()) {
+            if (environment.matchesProfiles(scope.name().toLowerCase(Locale.ROOT))) {
+                if (selected != null) {
+                    throw new IllegalArgumentException("Select only one DevFlow demo profile: backend, frontend or fullstack");
+                }
+                selected = scope;
+            }
+        }
+        return selected == null ? Scope.FULLSTACK : selected;
     }
 
     private static String option(ApplicationArguments args, String key, String fallback) {
