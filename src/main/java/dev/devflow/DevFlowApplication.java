@@ -19,6 +19,8 @@ import dev.devflow.process.FlowCli;
 import dev.devflow.proposal.FrontendPilotProposalCli;
 import dev.devflow.proposal.PilotProposalCli;
 import dev.devflow.evidence.EvidenceCli;
+import dev.devflow.extension.DevFlowExtension.Stage;
+import dev.devflow.extension.ExtensionRegistry;
 
 import static dev.devflow.DeliveryWorkflow.*;
 
@@ -67,21 +69,21 @@ public class DevFlowApplication {
 
     @Bean
     @Profile("!server")
-    ApplicationRunner run(ApplicationContext context) {
+    ApplicationRunner run(ApplicationContext context, ExtensionRegistry extensions) {
         return args -> {
             Consumer<String> log = System.out::println;
             if (FrontendPilotProposalCli.proposing(args.getSourceArgs())) {
-                FrontendPilotProposalCli.propose(args.getSourceArgs(), requiredModel(context, ChatModel.class));
+                FrontendPilotProposalCli.propose(args.getSourceArgs(), extensions, () -> requiredModel(context, ChatModel.class));
                 return;
             }
             if (args.containsOption("pilot-propose")) {
-                PilotProposalCli.propose(args.getSourceArgs(), requiredModel(context, ChatModel.class));
+                PilotProposalCli.propose(args.getSourceArgs(), extensions, () -> requiredModel(context, ChatModel.class));
                 return;
             }
             if (args.containsOption("task")) {
                 var analyst = new RagAnalyst(requiredModel(context, ChatModel.class),
                         requiredModel(context, EmbeddingModel.class), log);
-                var draft = analyst.collect(option(args, "task", ""));
+                var draft = analyst.collect(option(args, "task", ""), List.of(), extensions.context(Stage.REQUIREMENTS));
                 DeliveryWorkflow.logSpec(draft, log);
                 log.accept(draft.questions().isEmpty() ? "WAITING_APPROVAL" : "NEEDS_INPUT");
                 return;

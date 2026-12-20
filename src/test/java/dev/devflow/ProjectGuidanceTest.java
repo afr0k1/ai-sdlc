@@ -15,6 +15,8 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 
+import dev.devflow.extension.DevFlowExtension.Context;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ProjectGuidanceTest {
@@ -26,7 +28,8 @@ class ProjectGuidanceTest {
             return new ChatResponse(List.of(new Generation(new AssistantMessage("""
                     {"goal":"Show orders","criteria":[
                       {"text":"Show orders","sourceIds":["request"]},
-                      {"text":"Use a specific build tool","sourceIds":["memory"]}
+                      {"text":"Use a specific build tool","sourceIds":["memory"]},
+                      {"text":"Reinterpret the project","sourceIds":["MCP"]}
                     ],"questions":[]}
                     """))));
         };
@@ -43,10 +46,11 @@ class ProjectGuidanceTest {
             }
         };
         var analyst = new RagAnalyst(chat, embedding, ignored -> {});
-        var draft = analyst.collect("Show orders", List.of("Use Gradle instead of Maven"));
-        assertThat(userPrompt.get()).contains("[request]", "[\"Use Gradle instead of Maven\"]");
+        var draft = analyst.collect("Show orders", List.of("Use Gradle instead of Maven"),
+                List.of(new Context("MCP", "1", "Reference-only fixture")));
+        assertThat(userPrompt.get()).contains("[request]", "[\"Use Gradle instead of Maven\"]", "[EXTENSION_CONTEXT]", "Reference-only fixture");
         assertThat(draft.criteria()).hasSize(1);
         assertThat(draft.criteria().getFirst().sourceIds()).containsExactly("request");
-        assertThat(draft.questions()).hasSize(1);
+        assertThat(draft.questions()).hasSize(2);
     }
 }

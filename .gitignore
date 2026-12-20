@@ -11,3 +11,4 @@
 /.devflow/
 
 /config/models.properties
+/config/extensions.properties

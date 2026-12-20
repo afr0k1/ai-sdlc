@@ -9,8 +9,13 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.springframework.ai.chat.model.ChatModel;
+
+import dev.devflow.extension.DevFlowExtension.PilotInput;
+import dev.devflow.extension.DevFlowExtension.Stage;
+import dev.devflow.extension.ExtensionRegistry;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,11 +26,16 @@ public final class PilotProposalCli {
         return Arrays.asList(args).contains("--pilot-render");
     }
 
-    public static void propose(String[] args, ChatModel model) {
+    public static void propose(String[] args, ExtensionRegistry extensions, Supplier<ChatModel> model) {
         var options = readOptions(args, "--pilot-propose", Set.of("base-commit", "source", "task", "out"));
         try {
-            var proposal = new PilotDeveloper(model).propose(options.get("base-commit"),
-                    read(options.get("source"), 25_000), options.get("task"));
+            var commit = PilotEdit.normalizeCommit(options.get("base-commit"));
+            var input = new PilotInput(options.get("task"), read(options.get("source"), 25_000),
+                    extensions.context(Stage.BACKEND));
+            var agent = extensions.backend();
+            var proposal = agent.isEmpty()
+                    ? new PilotDeveloper(model.get()).propose(commit, input.fixtureSource(), input.approvedTask(), input.context())
+                    : new PilotEdit.Proposal(commit, agent.get().propose(input));
             Files.writeString(Path.of(options.get("out")), JsonMapper.builder().build().writeValueAsString(proposal) + "\n",
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
         } catch (IOException invalid) {
