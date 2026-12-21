@@ -4,6 +4,8 @@
   const el = (id) => document.getElementById(id);
   const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, editor: null };
   let operation = null;
+  let autonomousTimer = null;
+  let autonomousRequest = null;
   let editingMemoryRule = null;
   let editorKey = "";
   let noticeVersion = 0;
@@ -83,6 +85,7 @@
   }
 
   function cleanup(message = "", kind = "info") {
+    stopAutonomousPolling();
     operation?.abort();
     operation = null;
     Object.assign(state, { token: "", connected: false, templates: [], runs: [], detail: null, stale: false });
@@ -142,6 +145,96 @@
     const value = await response.json();
     signal.throwIfAborted();
     return value;
+  }
+
+  const autonomousStages = {
+    checking_baseline: ["Проверяем исходный код", "amber"],
+    generating: ["Модель пишет код", "amber"],
+    checking_attempt: ["Компиляция и тесты", "amber"],
+    retrying: ["Готовим следующую попытку", "amber"],
+    ready_for_review: ["Патч готов к ревью", "green"],
+    already_passes: ["Исходный код уже проходит тесты", "green"],
+    invalid_baseline: ["Исходный код не компилируется", "red"],
+    attempts_exhausted: ["Попытки исчерпаны", "red"],
+    failed: ["Ошибка выполнения. См. вывод CLI", "red"],
+    interrupted: ["Работа прервана", "red"],
+  };
+  const autonomousResults = {
+    passed: ["Тесты прошли", "green"],
+    test_failed: ["Тесты не прошли", "red"],
+    compile_failed: ["Ошибка компиляции", "red"],
+    no_change: ["Модель вернула прежний код", "amber"],
+  };
+  const activeStages = new Set(["checking_baseline", "generating", "checking_attempt", "retrying"]);
+
+  function stopAutonomousPolling() {
+    clearTimeout(autonomousTimer);
+    autonomousRequest?.abort();
+    autonomousRequest = null;
+    el("autonomous-count").textContent = "";
+    el("autonomous-notice").textContent = "Загружаем ход выполнения…";
+    el("autonomous-runs").replaceChildren();
+  }
+
+  function showAutonomousRuns(runs) {
+    if (!Array.isArray(runs)) throw new Error("Unexpected progress response");
+    const rows = runs.slice(0, 20).flatMap((run) => {
+      if (!run || !uuid.test(run.id) || !sha.test(run.baseCommit) || !Object.hasOwn(autonomousStages, run.status)
+          || !Array.isArray(run.attempts) || !Number.isInteger(run.currentAttempt)
+          || !Number.isInteger(run.maxAttempts)) return [];
+      const updated = new Date(run.updatedAt);
+      if (Number.isNaN(updated.getTime())) return [];
+      const stale = activeStages.has(run.status) && Date.now() - updated.getTime() > 180000;
+      const item = node("li", "autonomous-item");
+      const header = node("div", "heading-row autonomous-row");
+      header.append(node("strong", "break", run.target + " · " + run.id.slice(0, 8)),
+        badge(node("span", "badge"), stale ? ["Нет свежих обновлений", "amber"] : autonomousStages[run.status]));
+      const metadata = node("p", "muted small break", "Основа: " + run.baseCommit.slice(0, 8)
+        + (run.currentAttempt ? " · Попытка " + run.currentAttempt + " из " + run.maxAttempts : "")
+        + " · " + updated.toLocaleString("ru-RU"));
+      const details = node("ol", "autonomous-steps");
+      if (Object.hasOwn(autonomousResults, run.baseline)) {
+        const baseline = node("li", "autonomous-row");
+        baseline.append(node("span", "", "Исходный код"),
+          badge(node("span", "badge"), autonomousResults[run.baseline]));
+        details.append(baseline);
+      }
+      for (const attempt of run.attempts.slice(0, 3)) {
+        if (!attempt || !Number.isInteger(attempt.number) || !Object.hasOwn(autonomousResults, attempt.status)) continue;
+        const line = node("li", "autonomous-row");
+        line.append(node("span", "", "Попытка " + attempt.number),
+          badge(node("span", "badge"), autonomousResults[attempt.status]));
+        details.append(line);
+      }
+      item.append(header, metadata);
+      if (details.children.length) item.append(details);
+      if (run.status === "ready_for_review") item.append(node("p", "muted small",
+        "Патч сохранён в папке результата CLI. Код не публиковался автоматически."));
+      return [item];
+    });
+    el("autonomous-runs").replaceChildren(...rows);
+    el("autonomous-count").textContent = rows.length ? String(rows.length) : "";
+    el("autonomous-notice").textContent = rows.length ? "" : "Пока нет запусков. Запустите автономную задачу из CLI.";
+  }
+
+  async function pollAutonomous() {
+    if (!state.connected || autonomousRequest) return;
+    const controller = new AbortController();
+    autonomousRequest = controller;
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      showAutonomousRuns(await api("/api/autonomous-runs", controller.signal));
+    } catch (error) {
+      if (state.connected && autonomousRequest === controller) {
+        el("autonomous-notice").textContent = "Не удалось обновить статусы. Повторяем автоматически.";
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (autonomousRequest === controller) {
+        autonomousRequest = null;
+        if (state.connected) autonomousTimer = setTimeout(pollAutonomous, 2500);
+      }
+    }
   }
 
   function failureMessage(error) {
@@ -982,6 +1075,7 @@
     perform(async (signal) => {
       await loadOverview(signal);
       state.connected = true;
+      void pollAutonomous();
     }, "Проверяем доступ…", "Подключено.");
   });
 

@@ -15,6 +15,14 @@ BROKEN = SOURCE.replace(".toList();", ".notAStreamMethod().toList();")
 REVERSED = SOURCE.replace(".toList();", ".sorted(java.util.Comparator.comparing(Order::id).reversed()).toList();")
 FIXED = SOURCE.replace(".toList();", ".sorted(java.util.Comparator.comparing(Order::id)).toList();")
 REPLIES = (BROKEN, REVERSED, FIXED)
+PROGRESS = ROOT / ".devflow" / "autonomous"
+PREVIOUS_LOGS = set(PROGRESS.glob("*.json"))
+
+
+def progress_file():
+    (new,) = set(PROGRESS.glob("*.json")) - PREVIOUS_LOGS
+    return new
+
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -28,6 +36,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         prompt = request["messages"][-1]["content"]
         assert "Sort by order ID in ascending order" in prompt
         index = len(self.calls)
+        state = json.loads(progress_file().read_text())
+        assert state["status"] == "generating" and state["currentAttempt"] == index + 1
+        assert state["baseline"] == "test_failed" and len(state["attempts"]) == index
         assert ("sortsFilteredOrdersById" in prompt, "cannot find symbol" in prompt) == (
             index in (0, 2), index == 1)
         if index:
@@ -56,6 +67,10 @@ with tempfile.TemporaryDirectory() as temp, http.server.ThreadingHTTPServer(("12
                         str(task), str(result)], env=env, cwd=ROOT, timeout=160, check=True)
         summary = json.loads((result / "result.json").read_text())
         assert summary["baseline"] == "test_failed" and summary["status"] == "ready_for_review"
+        written = progress_file()
+        assert json.loads(written.read_text()) == summary and written.stem == summary["id"]
+        assert "Sort by order ID in ascending order" not in written.read_text()
+        written.unlink()
         assert [x["status"] for x in summary["attempts"]] == ["compile_failed", "test_failed", "passed"]
         assert (result / "candidate.java").read_text() == FIXED
         assert (result / "candidate.diff").is_file() and Model.calls == [0, 1, 2]

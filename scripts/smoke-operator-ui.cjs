@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium, request} = require('playwright');
@@ -52,6 +54,58 @@ async function connect(page) {
     await page.locator('#workspace').waitFor({state: 'visible'});
     assert((await page.locator('#token').inputValue()) === '', 'Connected token input must be cleared');
     await storageAndUrlAreSafe(page);
+}
+
+async function verifyAutonomousProgress(page, api) {
+    const folder = process.env.DEVFLOW_UI_PROGRESS_DIR;
+    if (!folder) return;
+    const endpoint = '/api/autonomous-runs';
+    const unauthenticated = await request.newContext({baseURL});
+    try {
+        assert.equal((await unauthenticated.get(endpoint)).status(), 401);
+    } finally {
+        await unauthenticated.dispose();
+    }
+    await page.locator('#autonomous-notice').filter({hasText: 'Пока нет запусков.'}).waitFor({state: 'visible'});
+    await fs.mkdir(folder, {recursive: true});
+    const id = randomUUID();
+    const file = path.join(folder, id + '.json');
+    const base = {id, baseCommit: 'a'.repeat(40), target: 'examples/order-filter/src/OrderFilter.java',
+        updatedAt: new Date().toISOString(), status: 'checking_baseline', baseline: '',
+        currentAttempt: 0, maxAttempts: 3, attempts: [], privateField: 'do-not-serve-raw-fields'};
+    async function record(state) {
+        const temporary = file + '.tmp';
+        await fs.writeFile(temporary, JSON.stringify(state));
+        await fs.rename(temporary, file);
+    }
+    try {
+        await record(base);
+        const row = page.locator('#autonomous-runs > li').filter({hasText: id.slice(0, 8)});
+        await row.getByText('Проверяем исходный код', {exact: true}).waitFor({state: 'visible'});
+        const response = await api.get(endpoint);
+        assert.equal(response.status(), 200);
+        assert.equal(response.headers()['cache-control'], 'no-store');
+        assert.equal((await response.json())[0].privateField, undefined);
+        const generating = {...base, status: 'generating', baseline: 'test_failed', currentAttempt: 2,
+            attempts: [{number: 1, status: 'compile_failed'}], updatedAt: new Date().toISOString()};
+        await record(generating);
+        await row.getByText('Модель пишет код', {exact: true}).waitFor({state: 'visible'});
+        await row.getByText('Ошибка компиляции', {exact: true}).waitFor({state: 'visible'});
+        await row.getByText('Попытка 2 из 3', {exact: false}).waitFor({state: 'visible'});
+        await record({...generating, status: 'ready_for_review',
+            attempts: [...generating.attempts, {number: 2, status: 'passed'}]});
+        await row.getByText('Патч готов к ревью', {exact: true}).waitFor({state: 'visible'});
+        await row.getByText('Код не публиковался автоматически.', {exact: false}).waitFor({state: 'visible'});
+        const desktop = page.viewportSize();
+        await page.setViewportSize({width: 390, height: 850});
+        await noHorizontalOverflow(page);
+        if (process.env.DEVFLOW_AUTONOMOUS_SCREENSHOT) {
+            await page.locator('#autonomous-panel').screenshot({path: process.env.DEVFLOW_AUTONOMOUS_SCREENSHOT});
+        }
+        await page.setViewportSize(desktop);
+    } finally {
+        await fs.rm(file, {force: true});
+    }
 }
 
 async function waitForJob(api, id, revision) {
@@ -197,6 +251,7 @@ async function main() {
         assert((await page.locator('#token').inputValue()) === '', 'Rejected token input must be cleared');
         await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('не подтверждена сервером'));
         await connect(page);
+        await verifyAutonomousProgress(page, api);
         console.log('Operator smoke: create a v1 run');
         await page.locator('#process').selectOption(processName);
         await page.locator('#request').fill('Display only the current customer orders');

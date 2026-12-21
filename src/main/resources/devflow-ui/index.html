@@ -46,6 +46,16 @@
         <button id="reload" class="button secondary" type="button">Обновить</button>
       </div>
 
+      <section id="autonomous-panel" class="panel autonomous-panel" aria-labelledby="autonomous-title">
+        <div class="panel-heading heading-row">
+          <div><p class="eyebrow">Локальный исполнитель</p><h2 id="autonomous-title">Автономные задачи</h2></div>
+          <span id="autonomous-count" class="muted small"></span>
+        </div>
+        <p class="muted small">Задачи, запущенные в CLI на этом сервере. Панель показывает ход работы и не публикует код.</p>
+        <p id="autonomous-notice" class="muted small" role="status">Загружаем ход выполнения…</p>
+        <ol id="autonomous-runs" class="autonomous-runs" aria-label="Последние автономные задачи"></ol>
+      </section>
+
       <div class="work-grid">
         <div class="stack">
           <section class="panel" aria-labelledby="new-title">
