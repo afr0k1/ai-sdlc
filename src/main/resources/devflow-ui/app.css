@@ -79,6 +79,7 @@ select:disabled, textarea:disabled { opacity: .63; }
 .button-row { display: flex; align-items: center; flex-wrap: wrap; gap: .48rem; }
 .notice { padding: .68rem .82rem; margin-bottom: .95rem; border-radius: .52rem; border: 1px solid #bed8c7; color: var(--green-dark); background: var(--green-light); }
 .notice[data-kind="error"] { border-color: #edd0c7; color: var(--red); background: var(--red-light); }
+.start-notice { margin-bottom: 0; }
 .notice[data-kind="working"] { color: var(--muted); border-color: var(--line); background: #fff; }
 .bootstrap { border: 1px dashed #cbd8ce; border-radius: .52rem; padding: .6rem; margin-top: .26rem; }
 .bootstrap button { margin-top: .45rem; }

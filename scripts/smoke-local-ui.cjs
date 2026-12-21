@@ -23,11 +23,15 @@ async function main() {
         assert.equal(await page.locator('#login').isVisible(), false);
         assert.equal(await page.locator('#session-state').textContent(), 'Локальный режим');
         await page.locator('#process').selectOption('local-db-smoke');
-        await page.locator('#request').fill('Локальный тест работы без токена');
+        assert.equal(await page.locator('#require-rag-draft').isDisabled(), true);
+        assert.match(await page.locator('#require-rag-hint').textContent(), /RAG не настроен/);
+        await page.locator('#request').fill('Локальный тест работы без токена и без RAG');
         const result = page.waitForResponse(item =>
             new URL(item.url()).pathname === '/api/runs' && item.request().method() === 'POST');
         await page.locator('#start-run').click();
-        assert.equal((await result).status(), 201);
+        const started = await result;
+        assert.equal(started.status(), 201);
+        assert.equal((await started.json()).status, 'WAITING_REQUIREMENTS');
         const sizes = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
         assert(sizes[0] <= sizes[1], 'No horizontal overflow in local mode');
         console.log('Local browser smoke passed: automatic panel connection and write without a bearer token.');
@@ -36,6 +40,11 @@ async function main() {
             await page.evaluate(() => window.scrollTo(0, 0));
             await page.screenshot({path: process.env.DEVFLOW_AUTH_SCREENSHOT});
         }
+        await page.locator('#workspace[aria-busy="false"]').waitFor({state: 'visible'});
+        await page.route('**/api/runs', route => route.fulfill({status: 400}), {times: 1});
+        await page.locator('#request').fill('Проверка сообщения об ошибке запуска');
+        await page.locator('#start-run').click();
+        await page.locator('#start-notice[data-kind="error"]').waitFor({state: 'visible'});
     } finally {
         await browser.close();
     }

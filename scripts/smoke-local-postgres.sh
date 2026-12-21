@@ -62,8 +62,9 @@ start_app
 curl --noproxy '*' -fsS "$url/operator/access-mode" | jq -e '.localOperator == true' >/dev/null
 curl --noproxy '*' -fsS "$url/operator" -o "$work/operator.html"
 grep -q '<title>DevFlow' "$work/operator.html"
+api "$url/api/capabilities" | jq -e '.requirementsDraftAvailable == false' >/dev/null
 api -H 'Content-Type: application/json' --data \
-    '{"process":"local-db-smoke","version":1,"steps":["PLAN","IMPLEMENT","CI","REVIEW"]}' \
+    '{"process":"local-db-smoke","version":1,"steps":["REQUIREMENTS_APPROVAL","PLAN","IMPLEMENT","CI","REVIEW"]}' \
     "$url/api/templates" | jq -e '.process == "local-db-smoke"' >/dev/null
 if [[ ${DEVFLOW_VERIFY_LOCAL_UI:-false} == true ]]; then
     DEVFLOW_UI_URL="$url" node "$root/scripts/smoke-local-ui.cjs"

@@ -2,7 +2,7 @@
 
 (() => {
   const el = (id) => document.getElementById(id);
-  const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, editor: null };
+  const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, ragAvailable: false, editor: null };
   let operation = null;
   let localOperator = false;
   let accessModeKnown = false;
@@ -86,11 +86,19 @@
     noticeVersion += 1;
   }
 
+  function startNotice(message, kind = "info") {
+    const n = el("start-notice");
+    n.textContent = message;
+    n.dataset.kind = kind;
+    n.hidden = !message;
+  }
+
   function cleanup(message = "", kind = "info") {
     stopAutonomousPolling();
+    startNotice("");
     operation?.abort();
     operation = null;
-    Object.assign(state, { token: "", connected: false, templates: [], runs: [], detail: null, stale: false });
+    Object.assign(state, { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, ragAvailable: false });
     for (const id of ["token", "process", "request", "run-id", "revise-request"]) el(id).value = "";
     editorKey = "";
     renderedRuns = null;
@@ -292,10 +300,12 @@
   }
 
   async function loadOverview(signal) {
-    const [templates, runs] = await Promise.all([
+    const [templates, runs, capabilities] = await Promise.all([
       api("/api/templates", signal),
       api("/api/runs?limit=100", signal),
+      api("/api/capabilities", signal),
     ]);
+    state.ragAvailable = capabilities?.requirementsDraftAvailable === true;
     const activeTemplates = array(templates);
     const activeRuns = array(runs);
     state.templates = activeTemplates;
@@ -968,11 +978,14 @@
     el("open-template-editor").disabled = busy || !template;
     el("request").disabled = busy;
     const mayRequireDraft = template?.steps?.includes("REQUIREMENTS_APPROVAL") === true;
-    if (!mayRequireDraft) el("require-rag-draft").checked = false;
-    el("require-rag-draft").disabled = busy || !mayRequireDraft;
-    el("require-rag-hint").textContent = mayRequireDraft
-      ? "Согласование этой задачи потребует черновика без открытых вопросов."
-      : "Доступно только для шаблонов с согласованием требований.";
+    const canUseRag = mayRequireDraft && state.ragAvailable;
+    if (!canUseRag) el("require-rag-draft").checked = false;
+    el("require-rag-draft").disabled = busy || !canUseRag;
+    el("require-rag-hint").textContent = !mayRequireDraft
+      ? "Доступно только для шаблонов с согласованием требований."
+      : canUseRag
+        ? "Согласование этой задачи потребует черновика без открытых вопросов."
+        : "RAG не настроен на сервере. Можно запустить задачу с ручным ТЗ.";
     el("start-run").disabled = busy || state.stale || !template;
     el("reload").disabled = busy;
     el("run-id").disabled = busy;
@@ -1185,15 +1198,27 @@
     const rag = el("require-rag-draft");
     const payload = { process, request };
     if (rag.checked && !rag.disabled) payload.requirementsDraftRequired = true;
+    startNotice("Создаём запуск…", "working");
     perform(async (signal) => {
       const previousStale = state.stale;
       try {
         await mutate("/api/runs", payload, signal, null, "Запуск создан.");
-        if (!signal.aborted) rag.checked = false;
+        if (!signal.aborted) {
+          rag.checked = false;
+          startNotice("");
+        }
       } catch (error) {
-        if (signal.aborted || error.status !== 503 || !payload.requirementsDraftRequired) throw error;
-        state.stale = previousStale;
-        announce("Анализ требований недоступен. Проверьте настройки сервера или снимите флажок и запустите без RAG.", "error");
+        if (signal.aborted) throw error;
+        if (error.status === 503 && payload.requirementsDraftRequired) {
+          state.stale = previousStale;
+          state.ragAvailable = false;
+          const message = "RAG сейчас недоступен. Нажмите «Запустить» ещё раз, чтобы использовать ручное ТЗ.";
+          startNotice(message, "error");
+          announce(message, "error");
+        } else {
+          startNotice(failureMessage(error), "error");
+          throw error;
+        }
       }
     }, "Создаём запуск…");
   });
