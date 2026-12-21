@@ -56,6 +56,7 @@ jobs:
           DEVFLOW_API_TOKEN: local-integration-smoke-test-token-only
           DEVFLOW_CI_TOKEN: local-integration-ci-evidence-token-only
       - run: bash scripts/run-pilot-tests.sh --pull-image
+      - run: python3 scripts/smoke-autonomous-pilot.py
       - run: bash scripts/smoke-pilot-runner.sh
         env:
           DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
