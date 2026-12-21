@@ -37,11 +37,10 @@ if [[ $mode == start ]]; then
     mkdir -p "$root/.devflow"
     if mkdir "$state" 2>/dev/null; then
         openssl rand -hex 32 > "$state/postgres-password"
-        openssl rand -hex 32 > "$state/operator-token"
         openssl rand -hex 8 > "$state/project-id"
     fi
 fi
-for key in postgres-password operator-token project-id; do
+for key in postgres-password project-id; do
     [[ -f $state/$key && ! -L $state/$key ]] || fail 'Local credentials are incomplete. Existing data was not touched.'
 done
 IFS= read -r project < "$state/project-id"
@@ -56,8 +55,7 @@ if [[ $mode == stop ]]; then
 fi
 
 IFS= read -r db_password < "$state/postgres-password"
-IFS= read -r api_token < "$state/operator-token"
-[[ $db_password =~ ^[a-f0-9]{64}$ && $api_token =~ ^[a-f0-9]{64}$ ]] ||
+[[ $db_password =~ ^[a-f0-9]{64}$ ]] ||
     fail 'Invalid local credentials. Existing data was not touched.'
 # Reuse the Wrapper's incremental build so edits are included on every launch.
 ./gradlew --no-daemon bootJar
@@ -71,7 +69,8 @@ address=$("${compose[@]}" port postgres 5432)
 db_port=${BASH_REMATCH[1]}
 (( db_port <= 65535 )) || fail 'Invalid PostgreSQL port.'
 export DEVFLOW_DB_URL="jdbc:postgresql://127.0.0.1:$db_port/devflow"
-export DEVFLOW_DB_USER=devflow DEVFLOW_DB_PASSWORD="$db_password" DEVFLOW_API_TOKEN="$api_token"
-printf 'Panel: http://127.0.0.1:%s/operator\nToken file: .devflow/local/operator-token\n' "$http_port"
+export DEVFLOW_DB_USER=devflow DEVFLOW_DB_PASSWORD="$db_password"
+printf 'Panel: http://127.0.0.1:%s/operator (local mode, no operator token)\n' "$http_port"
 exec "$java_bin" -jar build/libs/devflow-0.1.0-SNAPSHOT.jar --spring.profiles.active=server \
-    --server.address=127.0.0.1 "--server.port=$http_port"
+    --server.address=127.0.0.1 --server.forward-headers-strategy=none \
+    --devflow.api.local-operator=true --devflow.github.token= "--server.port=$http_port"

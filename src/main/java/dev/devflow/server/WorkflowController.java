@@ -92,6 +92,11 @@ class WorkflowController {
         return noStore(store.apply(false, flow -> flow.latestTemplates(limit)));
     }
 
+    @GetMapping("/api/capabilities")
+    ResponseEntity<Map<String, Boolean>> capabilities() {
+        return noStore(Map.of("requirementsDraftAvailable", requirements.isAvailable()));
+    }
+
     @GetMapping("/api/runs")
     ResponseEntity<List<Run>> runs(@RequestParam(name = "limit", defaultValue = "100") int limit) {
         validateLimit(limit);

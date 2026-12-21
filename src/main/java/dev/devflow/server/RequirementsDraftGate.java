@@ -47,8 +47,12 @@ class RequirementsDraftGate {
         this.extensions = extensions;
     }
 
+    boolean isAvailable() {
+        return enabled && chat.getIfUnique() != null && embeddings.getIfUnique() != null;
+    }
+
     void requireAvailable() {
-        if (!enabled || chat.getIfUnique() == null || embeddings.getIfUnique() == null) {
+        if (!isAvailable()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Requirements analysis needs an enabled chat and embedding provider");
         }
     }

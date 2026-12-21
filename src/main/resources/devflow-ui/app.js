@@ -2,8 +2,10 @@
 
 (() => {
   const el = (id) => document.getElementById(id);
-  const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, editor: null };
+  const state = { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, ragAvailable: false, editor: null };
   let operation = null;
+  let localOperator = false;
+  let accessModeKnown = false;
   let autonomousTimer = null;
   let autonomousRequest = null;
   let editingMemoryRule = null;
@@ -84,11 +86,19 @@
     noticeVersion += 1;
   }
 
+  function startNotice(message, kind = "info") {
+    const n = el("start-notice");
+    n.textContent = message;
+    n.dataset.kind = kind;
+    n.hidden = !message;
+  }
+
   function cleanup(message = "", kind = "info") {
     stopAutonomousPolling();
+    startNotice("");
     operation?.abort();
     operation = null;
-    Object.assign(state, { token: "", connected: false, templates: [], runs: [], detail: null, stale: false });
+    Object.assign(state, { token: "", connected: false, templates: [], runs: [], detail: null, stale: false, ragAvailable: false });
     for (const id of ["token", "process", "request", "run-id", "revise-request"]) el(id).value = "";
     editorKey = "";
     renderedRuns = null;
@@ -127,7 +137,9 @@
 
   async function api(path, signal, data) {
     signal.throwIfAborted();
-    const headers = { Accept: "application/json", Authorization: "Bearer " + state.token };
+    const headers = { Accept: "application/json" };
+    if (localOperator) headers["X-DevFlow-Local"] = "1";
+    else headers.Authorization = "Bearer " + state.token;
     const options = { method: data === undefined ? "GET" : "POST", headers, signal,
       redirect: "error", credentials: "omit", cache: "no-store" };
     if (data !== undefined) {
@@ -240,7 +252,8 @@
   function failureMessage(error) {
     switch (error.status) {
       case 400: return "Сервер отклонил запрос. Проверьте заполненные поля.";
-      case 403: return "Токен не даёт доступа к этому действию.";
+      case 403: return localOperator ? "Локальный доступ отклонён. Откройте панель через 127.0.0.1."
+        : "Токен не даёт доступа к этому действию.";
       case 404: return "Запуск не найден.";
       case 409: return "Ревизия или условия согласования изменились. Обновите карточку и проверьте данные.";
       case 429: return "Слишком много запросов. Повторите позже.";
@@ -287,10 +300,12 @@
   }
 
   async function loadOverview(signal) {
-    const [templates, runs] = await Promise.all([
+    const [templates, runs, capabilities] = await Promise.all([
       api("/api/templates", signal),
       api("/api/runs?limit=100", signal),
+      api("/api/capabilities", signal),
     ]);
+    state.ragAvailable = capabilities?.requirementsDraftAvailable === true;
     const activeTemplates = array(templates);
     const activeRuns = array(runs);
     state.templates = activeTemplates;
@@ -941,13 +956,19 @@
 
   function render() {
     const busy = Boolean(operation);
-    el("login").hidden = state.connected;
+    el("login").hidden = state.connected || !accessModeKnown || (localOperator && busy);
     el("workspace").hidden = !state.connected;
     el("workspace").setAttribute("aria-busy", String(busy));
-    el("token").disabled = busy;
-    el("connect").disabled = busy;
+    el("token-label").hidden = localOperator;
+    el("token").hidden = localOperator;
+    el("token-help").hidden = localOperator;
+    el("token").required = !localOperator;
+    el("token").disabled = busy || localOperator;
+    el("connect").textContent = localOperator ? "Открыть панель" : "Подключиться";
+    el("connect").disabled = busy || !accessModeKnown;
     el("disconnect").hidden = !state.token;
-    el("session-state").textContent = state.connected ? "Подключено" : state.token ? "Проверка доступа" : "Не подключено";
+    el("session-state").textContent = state.connected ? (localOperator ? "Локальный режим" : "Подключено")
+      : state.token ? "Проверка доступа" : "Не подключено";
     el("session-state").classList.toggle("active", state.connected);
     if (!state.connected) return;
 
@@ -957,11 +978,14 @@
     el("open-template-editor").disabled = busy || !template;
     el("request").disabled = busy;
     const mayRequireDraft = template?.steps?.includes("REQUIREMENTS_APPROVAL") === true;
-    if (!mayRequireDraft) el("require-rag-draft").checked = false;
-    el("require-rag-draft").disabled = busy || !mayRequireDraft;
-    el("require-rag-hint").textContent = mayRequireDraft
-      ? "Согласование этой задачи потребует черновика без открытых вопросов."
-      : "Доступно только для шаблонов с согласованием требований.";
+    const canUseRag = mayRequireDraft && state.ragAvailable;
+    if (!canUseRag) el("require-rag-draft").checked = false;
+    el("require-rag-draft").disabled = busy || !canUseRag;
+    el("require-rag-hint").textContent = !mayRequireDraft
+      ? "Доступно только для шаблонов с согласованием требований."
+      : canUseRag
+        ? "Согласование этой задачи потребует черновика без открытых вопросов."
+        : "RAG не настроен на сервере. Можно запустить задачу с ручным ТЗ.";
     el("start-run").disabled = busy || state.stale || !template;
     el("reload").disabled = busy;
     el("run-id").disabled = busy;
@@ -1062,9 +1086,34 @@
     }, "Сохраняем правило…", "Правило сохранено для новых задач и ревизий.");
   });
 
+  function connectOverview() {
+    return perform(async (signal) => {
+      await loadOverview(signal);
+      state.connected = true;
+      void pollAutonomous();
+    }, "Открываем панель…", localOperator ? "" : "Подключено.");
+  }
+
+  async function discoverAccessMode() {
+    try {
+      const response = await fetch("/operator/access-mode", { cache: "no-store", credentials: "omit",
+        redirect: "error", signal: AbortSignal.timeout(5000) });
+      localOperator = response.ok && (await response.json()).localOperator === true;
+    } catch {
+      localOperator = false;
+    }
+    accessModeKnown = true;
+    render();
+    if (localOperator) await connectOverview();
+  }
+
   el("connect-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    if (operation) return;
+    if (operation || !accessModeKnown) return;
+    if (localOperator) {
+      void connectOverview();
+      return;
+    }
     const token = el("token").value.trim();
     el("token").value = "";
     if (!/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
@@ -1072,11 +1121,7 @@
       return;
     }
     state.token = token;
-    perform(async (signal) => {
-      await loadOverview(signal);
-      state.connected = true;
-      void pollAutonomous();
-    }, "Проверяем доступ…", "Подключено.");
+    void connectOverview();
   });
 
   el("disconnect").addEventListener("click", () => {
@@ -1153,15 +1198,27 @@
     const rag = el("require-rag-draft");
     const payload = { process, request };
     if (rag.checked && !rag.disabled) payload.requirementsDraftRequired = true;
+    startNotice("Создаём запуск…", "working");
     perform(async (signal) => {
       const previousStale = state.stale;
       try {
         await mutate("/api/runs", payload, signal, null, "Запуск создан.");
-        if (!signal.aborted) rag.checked = false;
+        if (!signal.aborted) {
+          rag.checked = false;
+          startNotice("");
+        }
       } catch (error) {
-        if (signal.aborted || error.status !== 503 || !payload.requirementsDraftRequired) throw error;
-        state.stale = previousStale;
-        announce("Анализ требований недоступен. Проверьте настройки сервера или снимите флажок и запустите без RAG.", "error");
+        if (signal.aborted) throw error;
+        if (error.status === 503 && payload.requirementsDraftRequired) {
+          state.stale = previousStale;
+          state.ragAvailable = false;
+          const message = "RAG сейчас недоступен. Нажмите «Запустить» ещё раз, чтобы использовать ручное ТЗ.";
+          startNotice(message, "error");
+          announce(message, "error");
+        } else {
+          startNotice(failureMessage(error), "error");
+          throw error;
+        }
       }
     }, "Создаём запуск…");
   });
@@ -1213,5 +1270,7 @@
   el("approve-requirements").addEventListener("click", () => approve("APPROVE_REQUIREMENTS"));
   el("approve-review").addEventListener("click", () => approve("APPROVE_REVIEW"));
   window.addEventListener("pagehide", () => cleanup());
+  window.addEventListener("pageshow", (event) => { if (event.persisted) void discoverAccessMode(); });
   render();
+  void discoverAccessMode();
 })();
