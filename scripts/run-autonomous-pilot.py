@@ -3,6 +3,7 @@
 
 import argparse
 import difflib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "examples/order-filter/src/OrderFilter.java"
@@ -84,7 +86,7 @@ def verify(docker, sandbox_env, directory, source, tests, junit):
     try:
         output = subprocess.run(args, env=sandbox_env, check=True, stdout=subprocess.PIPE,
                                 timeout=90).stdout
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
         subprocess.run([docker, "rm", "-f", name], env=sandbox_env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         raise
@@ -118,6 +120,38 @@ def digest(source):
                                    input=source, timeout=15).decode().strip()
 
 
+def replace_json(path, value):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            json.dump(value, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+class Progress:
+    def __init__(self, base, output, max_attempts):
+        folder = ROOT / ".devflow" / "autonomous"
+        if folder.is_symlink() or folder.parent.is_symlink():
+            raise ValueError("Autonomous progress directory cannot be a symbolic link")
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.id = str(uuid.uuid4())
+        self.path = folder / (self.id + ".json")
+        self.output = output / "result.json"
+        self.summary = {"id": self.id, "baseCommit": base, "target": TARGET,
+                        "maxAttempts": max_attempts, "currentAttempt": 0, "attempts": []}
+        self.record("checking_baseline")
+
+    def record(self, status, **changes):
+        self.summary.update(changes, status=status,
+                            updatedAt=datetime.now(timezone.utc).isoformat())
+        replace_json(self.output, self.summary)
+        replace_json(self.path, self.summary)
+
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("approved_task", type=Path, help="UTF-8 file containing already approved requirements")
@@ -139,12 +173,18 @@ def run():
     tests = {Path(path).name: pinned(base, path) for path in TESTS}
     output = args.new_output_dir.absolute()
     output.mkdir(mode=0o700)
-    summary = {"baseCommit": base, "target": TARGET, "status": "incomplete", "attempts": []}
+    progress = Progress(base, output, args.attempts)
+    try:
+        return execute(progress, docker, output, task, original, tests)
+    except KeyboardInterrupt:
+        progress.record("interrupted")
+        return 130
+    except Exception:
+        progress.record("failed")
+        raise
 
-    def save():
-        (output / "result.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
-    save()
+def execute(progress, docker, output, task, original, tests):
     # Work in a private local scratch directory; Docker and the model get different clean envs.
     with tempfile.TemporaryDirectory(prefix="devflow-auto-") as temp:
         work = Path(temp)
@@ -164,13 +204,13 @@ def run():
             return result, feedback
 
         status, feedback = check(original, "baseline")
-        summary["baseline"] = status
+        progress.summary["baseline"] = status
         if status != "test_failed":
-            summary["status"] = "already_passes" if status == "passed" else "invalid_baseline"
-            save()
+            progress.record("already_passes" if status == "passed" else "invalid_baseline")
             return 0 if status == "passed" else 2
         previous = original
-        for index in range(1, args.attempts + 1):
+        for index in range(1, progress.summary["maxAttempts"] + 1):
+            progress.record("generating", currentAttempt=index)
             label = f"attempt-{index}"
             current_file, notes, generated = (work / (label + suffix) for suffix in (".current", ".txt", ".java"))
             current_file.write_bytes(previous)
@@ -183,20 +223,20 @@ def run():
             if source == previous:
                 status, feedback = "no_change", "No change; address the last failure. " + feedback
             else:
+                progress.record("checking_attempt")
                 status, feedback = check(source, label)
-            summary["attempts"].append({"number": index, "status": status, "blob": digest(source)})
+            progress.summary["attempts"].append({"number": index, "status": status, "blob": digest(source)})
             if status == "passed":
                 (output / "candidate.diff").write_text("".join(difflib.unified_diff(
                     original.decode().splitlines(keepends=True), source.decode().splitlines(keepends=True),
                     "a/" + TARGET, "b/" + TARGET)), encoding="utf-8")
                 (output / "candidate.java").write_bytes(source)
-                summary["status"] = "ready_for_review"
-                save()
+                progress.record("ready_for_review")
                 return 0
             previous = source
-            save()
-        summary["status"] = "attempts_exhausted"
-        save()
+            if index < progress.summary["maxAttempts"]:
+                progress.record("retrying")
+        progress.record("attempts_exhausted")
         return 3
 
 

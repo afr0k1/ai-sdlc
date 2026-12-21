@@ -3,7 +3,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-jar="${1:-$root/build/libs/devflow-0.1.0-SNAPSHOT.jar}"
+jar=$(realpath -- "${1:-$root/build/libs/devflow-0.1.0-SNAPSHOT.jar}")
 : "${DEVFLOW_DB_URL:?Supply a disposable PostgreSQL database}"
 : "${DEVFLOW_DB_USER:?Supply the PostgreSQL role}"
 : "${DEVFLOW_DB_PASSWORD:?Supply the PostgreSQL password}"
@@ -27,8 +27,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-DEVFLOW_CI_TOKEN= DEVFLOW_GITHUB_TOKEN= java -jar "$jar" --spring.profiles.active=server \
-    "--server.port=$port" --server.address=127.0.0.1 >"$work/server.log" 2>&1 &
+(cd "$work"; exec env DEVFLOW_CI_TOKEN= DEVFLOW_GITHUB_TOKEN= java -jar "$jar" --spring.profiles.active=server \
+    "--server.port=$port" --server.address=127.0.0.1) >"$work/server.log" 2>&1 &
 pid=$!
 ready=false
 for ((i=0;i<60;i++)); do
@@ -43,4 +43,4 @@ if ! $ready; then
     cat "$work/server.log" >&2
     exit 1
 fi
-DEVFLOW_UI_URL="$url" DEVFLOW_CI_TOKEN= DEVFLOW_GITHUB_TOKEN= timeout --kill-after=5s 110s node "$root/scripts/smoke-operator-ui.cjs"
+DEVFLOW_UI_URL="$url" DEVFLOW_UI_PROGRESS_DIR="$work/.devflow/autonomous" DEVFLOW_CI_TOKEN= DEVFLOW_GITHUB_TOKEN= timeout --kill-after=5s 110s node "$root/scripts/smoke-operator-ui.cjs"
