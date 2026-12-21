@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: ${DEVFLOW_POSTGRES_IMAGE:?Pass a PostgreSQL image to scripts/run-local.sh}
+    environment:
+      POSTGRES_DB: devflow
+      POSTGRES_USER: devflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      PGDATA: /var/lib/postgresql/devflow/data
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/devflow
+    ports:
+      - target: 5432
+        host_ip: 127.0.0.1
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "devflow", "-d", "devflow"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+secrets:
+  postgres_password:
+    file: ${DEVFLOW_LOCAL_DB_PASSWORD_FILE:?Start PostgreSQL with scripts/run-local.sh}
+volumes:
+  postgres-data:
