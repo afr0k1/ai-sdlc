@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 
 import dev.devflow.process.FlowCli;
+import dev.devflow.proposal.AutonomousEditCli;
 import dev.devflow.proposal.FrontendPilotProposalCli;
 import dev.devflow.proposal.PilotProposalCli;
 import dev.devflow.evidence.EvidenceCli;
@@ -58,7 +59,8 @@ public class DevFlowApplication {
         if (frontendProposal) {
             FrontendPilotProposalCli.validateProposalArguments(args);
         }
-        if (frontendProposal || java.util.Arrays.asList(args).contains("--pilot-propose")) {
+        if (frontendProposal || AutonomousEditCli.requested(args)
+                || java.util.Arrays.asList(args).contains("--pilot-propose")) {
             try (var context = SpringApplication.run(DevFlowApplication.class, args)) {
                 if (!context.isActive()) {
                     throw new IllegalStateException("Pilot model context did not start");
@@ -81,6 +83,10 @@ public class DevFlowApplication {
             }
             if (args.containsOption("pilot-propose")) {
                 PilotProposalCli.propose(args.getSourceArgs(), extensions, () -> requiredModel(context, ChatModel.class));
+                return;
+            }
+            if (AutonomousEditCli.requested(args.getSourceArgs())) {
+                AutonomousEditCli.run(args.getSourceArgs(), requiredModel(context, ChatModel.class));
                 return;
             }
             if (args.containsOption("task")) {
