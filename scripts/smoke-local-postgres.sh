@@ -47,25 +47,31 @@ start_app() {
     exit 1
 }
 api() {
-    printf 'header = "Authorization: Bearer %s"\n' "$operator" |
-        curl -q --config - --noproxy '*' --silent --show-error --fail --max-time 10 "$@"
+    curl -q --noproxy '*' --silent --show-error --fail --max-time 10 -H 'X-DevFlow-Local: 1' "$@"
+}
+status() {
+    curl -q --noproxy '*' -s -o /dev/null -w '%{http_code}' "$@"
 }
 start_app
-IFS= read -r operator < .devflow/local/operator-token
-[[ $operator =~ ^[a-f0-9]{64}$ ]]
-if grep -Fq -- "$operator" "$work/server.log"; then
-    printf 'The launcher printed the operator token.\n' >&2
-    exit 1
-fi
-[[ $(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' "$url/api/templates") == 401 ]]
+[[ ! -e .devflow/local/operator-token ]]
+[[ $(status "$url/api/templates") == 403 ]]
+[[ $(status -H 'X-DevFlow-Local: 1' -H 'Origin: https://example.invalid' "$url/api/templates") == 403 ]]
+[[ $(status -H 'X-DevFlow-Local: 1' -H "Host: example.invalid:$DEVFLOW_HTTP_PORT" "$url/api/templates") == 403 ]]
+[[ $(status -H 'X-DevFlow-Local: 1' -H 'Forwarded: for=127.0.0.1' "$url/api/templates") == 403 ]]
+[[ $(status -H 'X-DevFlow-Local: 1' -X POST "$url/api/ci/evidence") == 401 ]]
+curl --noproxy '*' -fsS "$url/operator/access-mode" | jq -e '.localOperator == true' >/dev/null
 curl --noproxy '*' -fsS "$url/operator" -o "$work/operator.html"
 grep -q '<title>DevFlow' "$work/operator.html"
 api -H 'Content-Type: application/json' --data \
     '{"process":"local-db-smoke","version":1,"steps":["PLAN","IMPLEMENT","CI","REVIEW"]}' \
     "$url/api/templates" | jq -e '.process == "local-db-smoke"' >/dev/null
+if [[ ${DEVFLOW_VERIFY_LOCAL_UI:-false} == true ]]; then
+    DEVFLOW_UI_URL="$url" node "$root/scripts/smoke-local-ui.cjs"
+fi
 stop_app
 bash scripts/run-local.sh --stop
+printf 'legacy-token-kept-unmodified\n' > .devflow/local/operator-token
 start_app
-[[ $(cat .devflow/local/operator-token) == "$operator" ]]
+[[ $(cat .devflow/local/operator-token) == legacy-token-kept-unmodified ]]
 api "$url/api/templates" | jq -e 'any(.[]; .process == "local-db-smoke")' >/dev/null
-printf 'Local launcher smoke passed: Docker PostgreSQL, authenticated panel, and database kept across stop/restart.\n'
+printf 'Local launcher smoke passed: Docker PostgreSQL, loopback-only panel without login, and durable database.\n'

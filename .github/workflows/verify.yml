@@ -40,7 +40,6 @@ jobs:
           DEVFLOW_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/devflow_ci
           DEVFLOW_DB_USER: devflow_ci
           DEVFLOW_DB_PASSWORD: local-ci-password
-      - run: bash scripts/smoke-local-postgres.sh postgres:17-alpine
       - run: bash scripts/smoke-evidence.sh
       - run: bash scripts/smoke-versioned-flow.sh
       - run: bash scripts/smoke-server.sh
@@ -70,6 +69,9 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/devflow-ui" --no-audit --no-fund --save-exact playwright@1.58.2
           "$RUNNER_TEMP/devflow-ui/node_modules/.bin/playwright" install chromium --only-shell
+      - run: NODE_PATH="$RUNNER_TEMP/devflow-ui/node_modules" bash scripts/smoke-local-postgres.sh postgres:17-alpine
+        env:
+          DEVFLOW_VERIFY_LOCAL_UI: 'true'
       - run: NODE_PATH="$RUNNER_TEMP/devflow-ui/node_modules" bash scripts/smoke-pilot-proposal.sh
         env:
           DEVFLOW_VERIFY_CANDIDATE_SERVER: 'true'

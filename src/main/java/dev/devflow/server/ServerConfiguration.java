@@ -79,7 +79,10 @@ class ServerConfiguration {
 
     @Bean
     PilotAuthentication localPilotAuthentication(@Value("${devflow.api.token}") String operator,
-                                                  @Value("${devflow.ci.token}") String ci) {
-        return new PilotAuthentication(operator, ci);
+                                                  @Value("${devflow.ci.token}") String ci,
+                                                  @Value("${devflow.api.local-operator:false}") boolean localOperator,
+                                                  @Value("${server.address}") String bindAddress,
+                                                  @Value("${server.forward-headers-strategy:none}") String forwarded) {
+        return new PilotAuthentication(operator, ci, localOperator, bindAddress, forwarded);
     }
 }

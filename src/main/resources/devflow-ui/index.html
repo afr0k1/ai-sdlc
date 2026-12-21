@@ -25,7 +25,7 @@
   <main class="shell">
     <div id="notice" class="notice" role="status" aria-live="polite" aria-atomic="true" hidden></div>
 
-    <section id="login" class="login-panel" aria-labelledby="login-title">
+    <section id="login" class="login-panel" aria-labelledby="login-title" hidden>
       <div class="login-intro">
         <p class="eyebrow">Рабочее пространство</p>
         <h1 id="login-title">Согласования запуска</h1>
@@ -33,7 +33,7 @@
         <div class="login-flow" aria-hidden="true"><span>Требования</span><span>Проверки</span><span>Ревью</span></div>
       </div>
       <form id="connect-form" class="login-form" autocomplete="off">
-        <label for="token">Токен оператора</label>
+        <label id="token-label" for="token">Токен оператора</label>
         <input id="token" type="password" minlength="32" maxlength="128" pattern="[A-Za-z0-9_\-]{32,128}" placeholder="Вставьте токен доступа" autocomplete="off" spellcheck="false" required aria-describedby="token-help">
         <p id="token-help" class="muted small">32–128 символов: латинские буквы, цифры, дефис или подчёркивание. Хранится только до выхода или закрытия страницы.</p>
         <button id="connect" class="button primary wide" type="submit">Подключиться</button>
